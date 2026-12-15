@@ -16,6 +16,7 @@ import {
   PaginationEllipsis,
   PaginationItem,
 } from "@/components/ui/pagination";
+import { Toggle } from "@/components/ui/toggle";
 import {
   buildTicketReplyDraft,
   completeTicketWithoutReply,
@@ -68,6 +69,7 @@ import {
   Eye,
   ExternalLink,
   FileText,
+  Filter,
   Forward,
   Inbox,
   Italic,
@@ -155,9 +157,10 @@ function TicketsPage() {
   const [customStartDate, setCustomStartDate] = useState("2026-05-18");
   const [customEndDate, setCustomEndDate] = useState("2026-08-18");
   const [query, setQuery] = useState("");
-  const [hideAmazonPlatformEmails, setHideAmazonPlatformEmails] = useState(false);
+  const [buyersOnly, setBuyersOnly] = useState(false);
   const [replyExpanded, setReplyExpanded] = useState(false);
   const [orderDetailsOpen, setOrderDetailsOpen] = useState(false);
+  const [amazonResolveReminderOpen, setAmazonResolveReminderOpen] = useState(false);
   const [processingSelections, setProcessingSelections] = useState<Record<string, boolean>>({});
   const [forwardDialogOpen, setForwardDialogOpen] = useState(false);
   const [forwardMode, setForwardMode] = useState<ForwardMode>("saved");
@@ -313,7 +316,7 @@ function TicketsPage() {
           return false;
         }
         if (ticket.source !== sourceFilter) return false;
-        if (hideAmazonPlatformEmails && isAmazonPlatformEmail(ticket)) return false;
+        if (buyersOnly && isAmazonPlatformEmail(ticket)) return false;
         if (
           isEmailOrigin(sourceFilter) &&
           mailboxFilter !== "all" &&
@@ -344,7 +347,7 @@ function TicketsPage() {
     customRangeError,
     customStartDate,
     assigneeFilter,
-    hideAmazonPlatformEmails,
+    buyersOnly,
     latestReceivedTimestamp,
     query,
     sourceFilter,
@@ -366,7 +369,7 @@ function TicketsPage() {
     assigneeFilter,
     customEndDate,
     customStartDate,
-    hideAmazonPlatformEmails,
+    buyersOnly,
     mailboxFilter,
     query,
     sourceFilter,
@@ -412,6 +415,7 @@ function TicketsPage() {
   };
 
   const selectTicket = (ticketId: string) => {
+    setAmazonResolveReminderOpen(false);
     setActiveId(ticketId);
     updateTicket(ticketId, (ticket) => ({ ...ticket, unread: false }));
   };
@@ -573,6 +577,10 @@ function TicketsPage() {
     updateTicket(activeTicket.id, () => updated);
     setProcessingSelections((current) => ({ ...current, [activeTicket.id]: false }));
     setReplyExpanded(false);
+    if (activeTicket.source === "amazon_email") {
+      setAmazonResolveReminderOpen(true);
+      return;
+    }
     toast.success("工单已处理完毕", {
       description: "未发送邮件，当前草稿和原回复状态保持不变",
     });
@@ -700,6 +708,7 @@ function TicketsPage() {
                   setMailboxFilter("all");
                   setPage(1);
                   setReplyExpanded(false);
+                  setAmazonResolveReminderOpen(false);
                 }}
                 className={cn(
                   "inline-flex h-10 items-center justify-center gap-1.5 border-b-2 text-xs font-medium transition-colors",
@@ -790,10 +799,8 @@ function TicketsPage() {
             </div>
           )}
 
-          <div
-            className={cn("mt-2 grid gap-1.5", sourceFilter === "amazon_email" && "grid-cols-2")}
-          >
-            <div className="relative min-w-0">
+          <div className="mt-2 flex items-center gap-2">
+            <div className="relative min-w-0 flex-1">
               <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
               <input
                 value={query}
@@ -817,25 +824,20 @@ function TicketsPage() {
               )}
             </div>
             {sourceFilter === "amazon_email" && (
-              <label
-                className={cn(
-                  "flex h-9 min-w-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md border px-2 text-[11px] font-medium hover:bg-muted/50",
-                  hideAmazonPlatformEmails
-                    ? "border-primary/40 bg-primary/5 text-primary"
-                    : "bg-background",
-                )}
+              <Toggle
+                type="button"
+                size="sm"
+                pressed={buyersOnly}
+                onPressedChange={(pressed) => {
+                  setBuyersOnly(pressed);
+                  setPage(1);
+                }}
+                title="隐藏 Amazon 平台通知"
+                className="shrink-0 gap-1.5 whitespace-nowrap rounded-full border bg-background px-2.5 text-xs text-muted-foreground hover:text-foreground data-[state=on]:border-primary/25 data-[state=on]:bg-primary/10 data-[state=on]:text-primary [&_svg]:size-3.5"
               >
-                <input
-                  type="checkbox"
-                  checked={hideAmazonPlatformEmails}
-                  onChange={(event) => {
-                    setHideAmazonPlatformEmails(event.target.checked);
-                    setPage(1);
-                  }}
-                  className="h-3.5 w-3.5 shrink-0 accent-primary"
-                />
-                隐藏 @amazon.com
-              </label>
+                <Filter aria-hidden="true" />
+                只看买家
+              </Toggle>
             )}
           </div>
 
@@ -945,15 +947,23 @@ function TicketsPage() {
                   转发
                 </button>
               )}
-              <button
-                type="button"
-                onClick={markAsCompleted}
-                disabled={activeTicket.status === "closed" || aiGenerating}
-                className="inline-flex h-9 items-center gap-1.5 rounded-md border px-3 text-xs font-medium text-success hover:bg-success/10 disabled:cursor-default disabled:opacity-60"
-              >
-                <CheckCircle2 className="h-3.5 w-3.5" />
-                {activeTicket.status === "closed" ? "已处理完毕" : "处理完毕"}
-              </button>
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={markAsCompleted}
+                  disabled={activeTicket.status === "closed" || aiGenerating}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-md border px-3 text-xs font-medium text-success hover:bg-success/10 disabled:cursor-default disabled:opacity-60"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  {activeTicket.status === "closed" ? "已处理完毕" : "处理完毕"}
+                </button>
+                {amazonResolveReminderOpen && (
+                  <AmazonResolveReminder
+                    className="right-0 top-full mt-2"
+                    onDismiss={() => setAmazonResolveReminderOpen(false)}
+                  />
+                )}
+              </div>
             </div>
           </header>
 
@@ -1195,7 +1205,13 @@ function TicketsPage() {
           </section>
         </main>
       ) : (
-        <main className="flex flex-1 flex-col items-center justify-center gap-2 text-sm text-muted-foreground">
+        <main className="relative flex flex-1 flex-col items-center justify-center gap-2 text-sm text-muted-foreground">
+          {amazonResolveReminderOpen && (
+            <AmazonResolveReminder
+              className="right-5 top-5"
+              onDismiss={() => setAmazonResolveReminderOpen(false)}
+            />
+          )}
           <MailOpen className="h-8 w-8 opacity-50" />
           请选择一封邮件工单
         </main>
@@ -1367,6 +1383,36 @@ function TicketsPage() {
   );
 }
 
+function AmazonResolveReminder({
+  className,
+  onDismiss,
+}: {
+  className: string;
+  onDismiss: () => void;
+}) {
+  return (
+    <div
+      className={cn(
+        "absolute z-20 w-60 rounded-lg border bg-popover p-3 text-popover-foreground shadow-md",
+        className,
+      )}
+    >
+      <p role="status" className="text-xs leading-relaxed">
+        记得去亚马逊卖家后台点击 Resolve。
+      </p>
+      <div className="mt-1 flex justify-end">
+        <button
+          type="button"
+          onClick={onDismiss}
+          className="rounded-md px-2 py-1 text-xs font-medium text-primary hover:bg-primary/10"
+        >
+          知道了
+        </button>
+      </div>
+    </div>
+  );
+}
+
 type InboxPageItem = number | "leading-ellipsis" | "trailing-ellipsis";
 
 function getInboxPageItems(page: number, pageCount: number): InboxPageItem[] {
@@ -1534,8 +1580,10 @@ function TicketListItem({
   const isAmazon = ticket.source === "amazon_email";
   const sender = isAmazon ? getTicketSender(ticket) : ticket.contact;
   const receivedAt = getTicketReceivedAt(ticket);
-  const countdown = isAmazon && now !== null ? getTicketReceiptCountdown(receivedAt, now) : null;
   const replyStatus = getTicketReplyStatus(ticket);
+  const showCountdown = isAmazon && replyStatus !== "sent" && !isAmazonPlatformEmail(ticket);
+  const countdown =
+    showCountdown && now !== null ? getTicketReceiptCountdown(receivedAt, now) : null;
 
   return (
     <button
@@ -1600,7 +1648,7 @@ function TicketListItem({
         <dt className="text-[10px] text-muted-foreground">回复状态</dt>
         <dd className={isAmazon ? "flex items-center justify-between gap-1" : undefined}>
           <ReplyStatusPill status={replyStatus} />
-          {isAmazon && (
+          {showCountdown && (
             <span
               role="timer"
               aria-label={

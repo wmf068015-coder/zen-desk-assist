@@ -1,4 +1,5 @@
-import { amazonOriginalEmailHtml } from "./amazon-email-mock.ts";
+import { amazonOriginalEmailHtml, buildMockAmazonBuyerEmailHtml } from "./amazon-email-mock.ts";
+import { findMockAmazonOrder } from "./mock-amazon-orders.ts";
 
 export type TicketIssueType = "order" | "logistics" | "refund" | "product" | "technical" | "other";
 export type TicketStatus = "new" | "processing" | "replied" | "closed";
@@ -870,6 +871,9 @@ function buildMockAmazonTickets(): SupportTicket[] {
     const sequence = String(index + 1).padStart(3, "0");
     const id = `TK-AMAZON-MOCK-${sequence}`;
     const contact = sample.sender ?? `buyer-${sequence}@marketplace.example.com`;
+    const buyerOrder = isAmazonPlatformSender(contact)
+      ? undefined
+      : findMockAmazonOrder(sample.relatedOrderId);
     const receivedTime = now - sample.hoursAgo * hourMs;
     const lastUpdatedAt = formatDateTime(new Date(receivedTime));
     const submittedAt = sample.followUp
@@ -881,6 +885,7 @@ function buildMockAmazonTickets(): SupportTicket[] {
       subject: string,
       text: string,
       sentAt: string,
+      buyerText = text,
     ): TicketThreadMessage => ({
       id: `${id}-${suffix}`,
       direction: "inbound",
@@ -891,9 +896,11 @@ function buildMockAmazonTickets(): SupportTicket[] {
       body: text,
       sentAt,
       attachments: [],
-      originalHtml: `<h2>${subject}</h2><p>${contact} · ${sentAt}</p><p style="white-space:pre-wrap">${text}</p>`,
+      originalHtml: buyerOrder
+        ? buildMockAmazonBuyerEmailHtml(buyerOrder.orderNumber, buyerOrder.products, buyerText)
+        : `<h2>${subject}</h2><p>${contact} · ${sentAt}</p><p style="white-space:pre-wrap">${text}</p>`,
     });
-    const messages = [inbound("message", sample.title, body, submittedAt)];
+    const messages = [inbound("message", sample.title, body, submittedAt, sample.body)];
     const replies: TicketReply[] = [];
 
     if (sample.followUp) {
@@ -1096,11 +1103,14 @@ export function getTicketSender(ticket: SupportTicket) {
   return getLatestInboundTicketMessage(ticket)?.from ?? ticket.contact;
 }
 
-export function isAmazonPlatformEmail(ticket: SupportTicket) {
-  if (ticket.source !== "amazon_email") return false;
-  const sender = getTicketSender(ticket).trim();
+function isAmazonPlatformSender(from: string) {
+  const sender = from.trim();
   const address = sender.match(/<([^<>]+)>$/)?.[1].trim() ?? sender;
   return /^[^\s@<>]+@amazon\.com$/i.test(address);
+}
+
+export function isAmazonPlatformEmail(ticket: SupportTicket) {
+  return ticket.source === "amazon_email" && isAmazonPlatformSender(getTicketSender(ticket));
 }
 
 export function getTicketReceiptCountdown(receivedAt: string, now: number) {
@@ -1118,7 +1128,7 @@ export function getTicketReceiptCountdown(receivedAt: string, now: number) {
   const label = [hours, minutes, seconds % 60]
     .map((part) => String(part).padStart(2, "0"))
     .join(":");
-  return { label, remainingHours: Math.ceil(remainingMs / hourMs) };
+  return { label, remainingHours: Math.floor(remainingMs / hourMs) };
 }
 
 export function buildTicketReplyDraft(ticket: SupportTicket): TicketEmailDraft {

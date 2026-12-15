@@ -53,11 +53,11 @@ describe("ticket receipt countdown", () => {
         getTicketReceivedAt(updated),
         new Date("2026-05-11T10:30").getTime(),
       ),
-      { label: "23:30:00", remainingHours: 24 },
+      { label: "23:30:00", remainingHours: 23 },
     );
   });
 
-  it("counts down from 24 hours and expires at the deadline", () => {
+  it("rounds remaining hours down and expires at the 24-hour deadline", () => {
     const receivedAt = "2026-05-11T09:42:00+08:00";
     const receivedTime = Date.parse(receivedAt);
     const deadline = receivedTime + 24 * 60 * 60 * 1000;
@@ -68,7 +68,7 @@ describe("ticket receipt countdown", () => {
     });
     assert.deepEqual(getTicketReceiptCountdown(receivedAt, deadline - 1), {
       label: "00:00:01",
-      remainingHours: 1,
+      remainingHours: 0,
     });
     assert.deepEqual(getTicketReceiptCountdown(receivedAt, deadline), {
       label: "逾期",
@@ -130,6 +130,29 @@ describe("ticket email replies", () => {
         assert.equal(new URL(product.url).protocol, "https:");
       }
     }
+  });
+
+  it("keeps each Amazon buyer message separate in the original email preview", () => {
+    const ticket = initialSupportTickets.find((item) => item.title === "Following up on my monitor");
+    assert.ok(ticket);
+    const buyerMessages = getTicketMessages(ticket).filter((message) => message.direction === "inbound");
+    assert.equal(buyerMessages.length, 2);
+
+    for (const message of buyerMessages) {
+      const html = message.originalHtml ?? "";
+      assert.match(html, /Product Name/);
+      assert.match(html, /999-0000000-0000014/);
+      assert.match(html, /B0DJY3JJZV/);
+      assert.match(html, /Resolve Case/);
+      assert.match(html, /Was this email helpful\?/);
+      assert.ok(html.includes(message.body.split("\n\n")[0]));
+    }
+    assert.ok(!buyerMessages[0].originalHtml?.includes(buyerMessages[1].body));
+    assert.ok(!buyerMessages[1].originalHtml?.includes("My F700 monitor displays No Signal"));
+
+    const notice = initialSupportTickets.find(isAmazonPlatformEmail);
+    assert.ok(notice);
+    assert.doesNotMatch(getTicketMessages(notice)[0].originalHtml ?? "", /Resolve Case/);
   });
 
   it("limits Amazon attachment totals to 20MB across multiple uploads", () => {
