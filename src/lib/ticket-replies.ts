@@ -62,12 +62,6 @@ export interface SupportTicket {
   lastUpdatedAt: string;
   sourceSessionId?: string;
   relatedOrderId?: string;
-  purchaseDetails?: {
-    products: Array<{ name: string; imageUrl: string; url: string; asin: string }>;
-    purchasedAt?: string;
-    shippedAt?: string;
-    deliveredAt?: string;
-  };
   replies: TicketReply[];
   mailbox?: string;
   threadId?: string;
@@ -123,8 +117,9 @@ export const TICKET_SOURCE_LABELS: Record<TicketSource, string> = {
 };
 
 const supportMailbox = "service@neewer.com";
+const amazonMailbox = "shiqiaoshangam@163.com";
 
-export const initialSupportTickets: SupportTicket[] = [
+const seededSupportTickets: SupportTicket[] = [
   {
     id: "TK-MAIL-20260909-0146",
     issueType: "order",
@@ -570,23 +565,10 @@ export const initialSupportTickets: SupportTicket[] = [
     source: "amazon_email",
     customerName: "Alessandro",
     relatedOrderId: "403-0498905-3914706",
-    purchaseDetails: {
-      products: [
-        {
-          name: "NEEWER MS150C 150W Mini RGB LED Video Light",
-          imageUrl: "/mock-products/ms150c.jpg",
-          url: "https://www.amazon.it/dp/B0CTZL5TGL",
-          asin: "B0CTZL5TGL",
-        },
-      ],
-      purchasedAt: "2026-09-01 14:32",
-      shippedAt: "2026-09-02 10:15",
-      deliveredAt: "2026-09-05 16:48",
-    },
     submittedAt: "2026-09-10 09:18",
     lastUpdatedAt: "2026-09-10 09:18",
     replies: [],
-    mailbox: "shiqiaoshangam@163.com",
+    mailbox: amazonMailbox,
     threadId: "TH-AMAZON-ALESSANDRO-0001",
     unread: true,
     messages: [
@@ -596,7 +578,7 @@ export const initialSupportTickets: SupportTicket[] = [
         direction: "inbound",
         source: "amazon_email",
         from: "s8sf5mmp04hz5f7+c963c5c5-8500-4147-8683@marketplace.amazon.com",
-        to: "shiqiaoshangam@163.com",
+        to: amazonMailbox,
         subject: "Richiesta da parte di Alessandro cliente Amazon",
         body: "Now it never turns on at all.\nI can not use it so I need to change the whole light.",
         sentAt: "2026-09-10 09:18",
@@ -604,6 +586,451 @@ export const initialSupportTickets: SupportTicket[] = [
       },
     ],
   },
+];
+
+const MOCK_EMAIL_ISSUES: Array<{ type: TicketIssueType; label: string }> = [
+  { type: "order", label: "订单信息确认" },
+  { type: "logistics", label: "物流状态咨询" },
+  { type: "refund", label: "退款进度咨询" },
+  { type: "product", label: "产品功能咨询" },
+  { type: "technical", label: "产品使用问题" },
+  { type: "other", label: "售后服务咨询" },
+];
+
+const MOCK_WEB_ISSUES: Array<{ type: TicketIssueType; label: string }> = [
+  { type: "order", label: "订单地址需要修改" },
+  { type: "logistics", label: "包裹物流没有更新" },
+  { type: "refund", label: "申请退货退款" },
+  { type: "product", label: "想了解产品参数" },
+  { type: "technical", label: "产品无法正常使用" },
+  { type: "other", label: "需要客服协助" },
+];
+
+const MOCK_STATUSES: TicketStatus[] = ["new", "processing", "closed", "replied"];
+
+const MOCK_AMAZON_EMAILS: Array<{
+  customerName: string;
+  issueType: TicketIssueType;
+  title: string;
+  body: string;
+  hoursAgo: number;
+  relatedOrderId: string;
+  sender?: string;
+  followUp?: { agentReply: string; customerReply: string };
+  failedReply?: string;
+  status?: TicketStatus;
+  unread?: boolean;
+}> = [
+  {
+    customerName: "Emily",
+    issueType: "logistics",
+    title: "Tracking update for my tripod order",
+    body: "The tracking page still shows the package in transit. Could you check the estimated delivery date?",
+    hoursAgo: 0.5,
+    relatedOrderId: "999-0000000-0000001",
+  },
+  {
+    customerName: "Lucas",
+    issueType: "product",
+    title: "Will this mount fit my camera?",
+    body: "My camera has a standard 1/4-inch thread. Can I attach it directly to the ball head?",
+    hoursAgo: 2,
+    relatedOrderId: "999-0000000-0000003",
+    unread: false,
+  },
+  {
+    customerName: "Sofia",
+    issueType: "refund",
+    title: "Return received but refund is pending",
+    body: "The return tracking shows delivery to the warehouse. When should the refund appear in my account?",
+    hoursAgo: 4,
+    relatedOrderId: "999-0000000-0000002",
+    status: "processing",
+  },
+  {
+    customerName: "Noah",
+    issueType: "technical",
+    title: "Light turns off after a few minutes",
+    body: "The light powers on normally, then shuts off after about five minutes. It also happens at low brightness.",
+    hoursAgo: 7,
+    relatedOrderId: "999-0000000-0000004",
+  },
+  {
+    customerName: "Mia",
+    issueType: "other",
+    title: "Can I get a replacement quick-release plate?",
+    body: "I no longer have the plate that came with my tripod. Do you stock a spare for this model?",
+    hoursAgo: 10,
+    relatedOrderId: "999-0000000-0000005",
+    status: "closed",
+  },
+  {
+    customerName: "Leo",
+    issueType: "order",
+    title: "Request for an invoice",
+    body: "I need an invoice for my expense report. Could you also let me know if my company name can be included?",
+    hoursAgo: 13,
+    relatedOrderId: "999-0000000-0000006",
+    unread: false,
+  },
+  {
+    customerName: "Amelia",
+    issueType: "technical",
+    title: "The remote will not pair with my light",
+    body: "Both devices are on channel 3, but the light does not respond when I change the brightness on the remote.",
+    hoursAgo: 17,
+    relatedOrderId: "999-0000000-0000007",
+    status: "processing",
+  },
+  {
+    customerName: "Ethan",
+    issueType: "product",
+    title: "Can I power the monitor from a USB-C battery?",
+    body: "I plan to use the monitor outside. What output does a portable power bank need to provide?",
+    hoursAgo: 22,
+    relatedOrderId: "999-0000000-0000008",
+  },
+  {
+    customerName: "Isabella",
+    issueType: "logistics",
+    title: "Delivered parcel is missing",
+    body: "The carrier marked the parcel as delivered, but I checked the front door and the mailroom and cannot locate it.",
+    hoursAgo: 26,
+    relatedOrderId: "999-0000000-0000009",
+  },
+  {
+    customerName: "Oliver",
+    issueType: "other",
+    title: "Missing screws in the box",
+    body: "The bracket arrived without the two screws shown in the manual. Can you send the missing parts?",
+    hoursAgo: 31,
+    relatedOrderId: "999-0000000-0000010",
+    status: "processing",
+  },
+  {
+    customerName: "Chloe",
+    issueType: "technical",
+    title: "Monitor shows no signal over HDMI",
+    body: "I tried two HDMI cables and the monitor still says no signal. Which camera output setting should I use?",
+    hoursAgo: 39,
+    relatedOrderId: "999-0000000-0000011",
+    unread: false,
+  },
+  {
+    customerName: "Daniel",
+    issueType: "refund",
+    title: "Exchange for the correct adapter",
+    body: "I ordered the wrong mount adapter. Is it possible to exchange it for the model made for my camera?",
+    hoursAgo: 52,
+    relatedOrderId: "999-0000000-0000012",
+    status: "closed",
+  },
+  {
+    customerName: "Camille",
+    issueType: "order",
+    title: "Assistance après réception",
+    body: "Bonjour, j’ai bien reçu ma commande. J’ai besoin d’une facture au nom de mon entreprise.",
+    hoursAgo: 0.75,
+    relatedOrderId: "999-0000000-0000013",
+    sender: "buyer-camille-demo@marketplace.amazon.com",
+    followUp: {
+      agentReply:
+        "Bonjour Camille, nous avons bien reçu votre demande. Nous allons vérifier les informations nécessaires.",
+      customerReply: "Bonjour, merci pour votre retour. Quel est le délai de traitement ?",
+    },
+    status: "processing",
+    unread: true,
+  },
+  {
+    customerName: "Avery",
+    issueType: "technical",
+    title: "Following up on my monitor",
+    body: "My F700 monitor displays No Signal when connected to the camera over HDMI.",
+    hoursAgo: 1.5,
+    relatedOrderId: "999-0000000-0000014",
+    sender: "buyer-avery-demo@marketplace.amazon.com",
+    followUp: {
+      agentReply: "Please try a different HDMI cable and set your camera’s HDMI output to 1080p.",
+      customerReply: "I tried both steps and still see the same issue. What should I try next?",
+    },
+    status: "processing",
+    unread: true,
+  },
+  {
+    customerName: "Jordan",
+    issueType: "refund",
+    title: "Following up on my request",
+    body: "I returned my RGB62 last week. The tracking shows that the return arrived, but I still haven’t seen a refund.",
+    hoursAgo: 3,
+    relatedOrderId: "999-0000000-0000015",
+    sender: "buyer-jordan-demo@marketplace.amazon.com",
+    followUp: {
+      agentReply:
+        "Could you confirm the date the carrier marked the return as delivered so we can look up the refund?",
+      customerReply: "It was delivered on December 10. Can you check what happens next?",
+    },
+    status: "processing",
+    unread: true,
+  },
+  {
+    customerName: "Amazon 平台通知",
+    issueType: "logistics",
+    title: "Amazon shipment status notification",
+    body: "The carrier has posted an update to your shipment. You can check the delivery timeline in Seller Central.",
+    hoursAgo: 0.25,
+    relatedOrderId: "999-0000000-0000001",
+    sender: "shipment-demo@amazon.com",
+  },
+  {
+    customerName: "Amazon 平台通知",
+    issueType: "refund",
+    title: "Amazon return status notification",
+    body: "The return has been received. Review the order in Seller Central for the latest processing status.",
+    hoursAgo: 2.5,
+    relatedOrderId: "999-0000000-0000015",
+    sender: "returns-demo@AMAZON.COM",
+  },
+  {
+    customerName: "Amazon 平台通知",
+    issueType: "order",
+    title: "Amazon order delivery confirmation",
+    body: "The carrier reported this order as delivered. This is an automated notification for your records.",
+    hoursAgo: 21,
+    relatedOrderId: "999-0000000-0000014",
+    sender: "order-update-demo@amazon.com",
+    unread: false,
+  },
+  {
+    customerName: "Emily",
+    issueType: "logistics",
+    title: "Can you confirm the latest delivery estimate?",
+    body: "My tripod order is in transit. Can you check whether the estimated delivery has changed?",
+    hoursAgo: 2,
+    relatedOrderId: "999-0000000-0000001",
+    sender: "buyer-001@marketplace.example.com",
+    failedReply:
+      "Hi Emily, we’ll check the latest carrier update and follow up with the delivery estimate.",
+  },
+  {
+    customerName: "Avery",
+    issueType: "technical",
+    title: "Can you send the monitor setup guide?",
+    body: "Could you share the setup instructions for the F700 monitor?",
+    hoursAgo: 6,
+    relatedOrderId: "999-0000000-0000014",
+    sender: "buyer-avery-demo@marketplace.amazon.com",
+    failedReply:
+      "Hi Avery, thanks for confirming the model. Could you tell us what camera you’re connecting to the F700 so we can point you to the relevant setup instructions?",
+  },
+  {
+    customerName: "Jordan",
+    issueType: "refund",
+    title: "Checking the return status after delivery",
+    body: "The return was delivered. Could you let me know where I can see the latest refund status?",
+    hoursAgo: 28,
+    relatedOrderId: "999-0000000-0000015",
+    sender: "buyer-jordan-demo@marketplace.amazon.com",
+    failedReply:
+      "Hi Jordan, we’ll check the return against your order and follow up with the refund status.",
+  },
+];
+
+function withMockFailedReply(ticket: SupportTicket, body: string): SupportTicket {
+  const failedAt = formatDateTime(
+    new Date(parseTicketDate(ticket.lastUpdatedAt).getTime() + 10 * 60 * 1000),
+  );
+  return {
+    ...ticket,
+    status: "processing",
+    unread: false,
+    lastUpdatedAt: failedAt,
+    messages: [
+      ...getTicketMessages(ticket),
+      {
+        id: `${ticket.id}-failed-reply`,
+        direction: "outbound",
+        source: "agent",
+        from: ticket.mailbox ?? supportMailbox,
+        to: ticket.contact,
+        subject: buildTicketReplyDraft(ticket).subject,
+        body,
+        sentAt: failedAt,
+        attachments: [],
+        deliveryStatus: "failed",
+        action: "reply",
+      },
+    ],
+  };
+}
+
+function buildMockAmazonTickets(): SupportTicket[] {
+  const now = Date.now();
+  const hourMs = 60 * 60 * 1000;
+  return MOCK_AMAZON_EMAILS.map((sample, index) => {
+    const sequence = String(index + 1).padStart(3, "0");
+    const id = `TK-AMAZON-MOCK-${sequence}`;
+    const contact = sample.sender ?? `buyer-${sequence}@marketplace.example.com`;
+    const receivedTime = now - sample.hoursAgo * hourMs;
+    const lastUpdatedAt = formatDateTime(new Date(receivedTime));
+    const submittedAt = sample.followUp
+      ? formatDateTime(new Date(receivedTime - 8 * hourMs))
+      : lastUpdatedAt;
+    const body = `${sample.body}\n\nOrder number: ${sample.relatedOrderId}`;
+    const inbound = (
+      suffix: string,
+      subject: string,
+      text: string,
+      sentAt: string,
+    ): TicketThreadMessage => ({
+      id: `${id}-${suffix}`,
+      direction: "inbound",
+      source: "amazon_email",
+      from: contact,
+      to: amazonMailbox,
+      subject,
+      body: text,
+      sentAt,
+      attachments: [],
+      originalHtml: `<h2>${subject}</h2><p>${contact} · ${sentAt}</p><p style="white-space:pre-wrap">${text}</p>`,
+    });
+    const messages = [inbound("message", sample.title, body, submittedAt)];
+    const replies: TicketReply[] = [];
+
+    if (sample.followUp) {
+      const reply = {
+        id: `${id}-reply`,
+        from: amazonMailbox,
+        to: contact,
+        subject: `Re: ${sample.title}`,
+        body: sample.followUp.agentReply,
+        sentAt: formatDateTime(new Date(receivedTime - 4 * hourMs)),
+        action: "reply" as const,
+      };
+      replies.push({ ...reply, channel: "email" });
+      messages.push(
+        {
+          ...reply,
+          direction: "outbound",
+          source: "agent",
+          deliveryStatus: "sent",
+          attachments: [],
+        },
+        inbound("follow-up", reply.subject, sample.followUp.customerReply, lastUpdatedAt),
+      );
+    }
+
+    const ticket: SupportTicket = {
+      id,
+      issueType: sample.issueType,
+      title: sample.title,
+      description: body,
+      contact,
+      attachments: [],
+      status: sample.status ?? "new",
+      priority: "normal",
+      source: "amazon_email",
+      customerName: sample.customerName,
+      submittedAt,
+      lastUpdatedAt,
+      relatedOrderId: sample.relatedOrderId,
+      replies,
+      mailbox: amazonMailbox,
+      threadId: `TH-AMAZON-MOCK-${sequence}`,
+      unread: sample.unread ?? sample.status === undefined,
+      assignee: sample.status ? "Marzia" : undefined,
+      messages,
+    };
+    return sample.failedReply ? withMockFailedReply(ticket, sample.failedReply) : ticket;
+  });
+}
+
+function buildMockTickets(
+  source: "email" | "web_widget",
+  count: number,
+  failedCount: number,
+): SupportTicket[] {
+  const issues = source === "email" ? MOCK_EMAIL_ISSUES : MOCK_WEB_ISSUES;
+  const mailbox = supportMailbox;
+  const assignees =
+    source === "email"
+      ? ["Marzia", "Kevin", "Flora", "Christiana"]
+      : ["罗凤", "张海鸥", "Marzia", "Kevin"];
+
+  return Array.from({ length: count + failedCount }, (_, index) => {
+    const issue = issues[index % issues.length];
+    const status = MOCK_STATUSES[index % MOCK_STATUSES.length];
+    const unread = index % 4 === 1 || index % 4 === 3;
+    const day = String(18 - Math.floor(index / 8)).padStart(2, "0");
+    const hour = String(8 + (index % 10)).padStart(2, "0");
+    const minute = String((index * 7) % 60).padStart(2, "0");
+    const timestamp = `2026-08-${day} ${hour}:${minute}`;
+    const idPrefix = source === "email" ? "MAIL" : "WEB";
+    const id = `TK-${idPrefix}-MOCK-${String(index + 1).padStart(3, "0")}`;
+    const contact =
+      source === "email"
+        ? `buyer${String(index + 1).padStart(2, "0")}@example.com`
+        : `visitor${String(index + 1).padStart(2, "0")}@example.com`;
+    const title =
+      source === "email" ? `Re: ${issue.label} - NEEWER ${String(100 + index)}` : issue.label;
+    const description =
+      source === "email"
+        ? `客户通过邮件咨询${issue.label}，请核实订单和售后处理进度。`
+        : `访客提交了${issue.label}，希望客服尽快协助处理。`;
+    const messageId = `${id}-message`;
+
+    const ticket: SupportTicket = {
+      id,
+      issueType: issue.type,
+      title,
+      description,
+      contact,
+      attachments: [],
+      status,
+      priority: index % 7 === 0 ? "high" : "normal",
+      source,
+      customerName: source === "email" ? `Email Buyer ${index + 1}` : `访客 ${index + 1}`,
+      submittedAt: timestamp,
+      lastUpdatedAt: timestamp,
+      sourceSessionId:
+        source === "web_widget" ? `S2026MOCK${String(index + 1).padStart(3, "0")}` : undefined,
+      relatedOrderId: `N${String(210900 + index)}`,
+      replies: [],
+      mailbox,
+      threadId: `TH-MOCK-${String(index + 1).padStart(3, "0")}`,
+      unread,
+      assignee:
+        status === "closed"
+          ? assignees[index % assignees.length]
+          : index % 5 === 0
+            ? undefined
+            : assignees[index % assignees.length],
+      messages: [
+        {
+          id: messageId,
+          direction: "inbound",
+          source,
+          from: contact,
+          to: mailbox,
+          subject: title,
+          body: description,
+          sentAt: timestamp,
+          attachments: [],
+        },
+      ],
+    };
+    if (index < count) return ticket;
+    return withMockFailedReply(
+      ticket,
+      `您好，已收到您关于${issue.label}的咨询。我们会核实相关记录，并通过邮件跟进处理结果。`,
+    );
+  });
+}
+
+export const initialSupportTickets: SupportTicket[] = [
+  ...seededSupportTickets,
+  ...buildMockTickets("email", 22, 3),
+  ...buildMockTickets("web_widget", 22, 3),
+  ...buildMockAmazonTickets(),
 ];
 
 export function getTicketDisplayBody(message: TicketThreadMessage): string {
@@ -651,6 +1078,49 @@ export function getTicketMessages(ticket: SupportTicket): TicketThreadMessage[] 
   ];
 }
 
+export function parseTicketDate(value: string) {
+  return new Date(value.replace(" ", "T"));
+}
+
+function getLatestInboundTicketMessage(ticket: SupportTicket) {
+  return [...getTicketMessages(ticket)]
+    .reverse()
+    .find((message) => message.direction === "inbound");
+}
+
+export function getTicketReceivedAt(ticket: SupportTicket) {
+  return getLatestInboundTicketMessage(ticket)?.sentAt ?? ticket.submittedAt;
+}
+
+export function getTicketSender(ticket: SupportTicket) {
+  return getLatestInboundTicketMessage(ticket)?.from ?? ticket.contact;
+}
+
+export function isAmazonPlatformEmail(ticket: SupportTicket) {
+  if (ticket.source !== "amazon_email") return false;
+  const sender = getTicketSender(ticket).trim();
+  const address = sender.match(/<([^<>]+)>$/)?.[1].trim() ?? sender;
+  return /^[^\s@<>]+@amazon\.com$/i.test(address);
+}
+
+export function getTicketReceiptCountdown(receivedAt: string, now: number) {
+  const hourMs = 60 * 60 * 1000;
+  const windowMs = 24 * hourMs;
+  const receivedTimestamp = parseTicketDate(receivedAt).getTime();
+  if (!Number.isFinite(receivedTimestamp)) return null;
+
+  const remainingMs = Math.min(windowMs, receivedTimestamp + windowMs - now);
+  if (remainingMs <= 0) return { label: "逾期", remainingHours: null };
+
+  const seconds = Math.ceil(remainingMs / 1000);
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const label = [hours, minutes, seconds % 60]
+    .map((part) => String(part).padStart(2, "0"))
+    .join(":");
+  return { label, remainingHours: Math.ceil(remainingMs / hourMs) };
+}
+
 export function buildTicketReplyDraft(ticket: SupportTicket): TicketEmailDraft {
   return {
     to: ticket.contact,
@@ -680,22 +1150,29 @@ export function validateTicketAttachmentSize(
   }
 }
 
-export function sendTicketEmail(
-  ticket: SupportTicket,
-  input: SendTicketEmailInput,
-  sentAt = formatDateTime(new Date()),
-): SupportTicket {
-  validateTicketAttachmentSize(ticket.source, input.attachments ?? []);
+function getValidatedEmailContent(source: TicketOrigin, input: SendTicketEmailInput) {
+  const attachments = input.attachments ?? [];
+  validateTicketAttachmentSize(source, attachments);
   const to = input.to.trim();
   const subject = input.subject.trim();
   const body = input.body.trim();
-  const action = input.action ?? "reply";
   const cc = (input.cc ?? []).map((address) => address.trim()).filter(Boolean);
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) throw new Error("请输入有效的收件邮箱");
   if (cc.some((address) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address))) {
     throw new Error("请输入有效的抄送邮箱");
   }
   if (!body) throw new Error("邮件正文不能为空");
+  return { to, subject, body, cc, bodyHtml: input.bodyHtml?.trim() || undefined, attachments };
+}
+
+export function sendTicketEmail(
+  ticket: SupportTicket,
+  input: SendTicketEmailInput,
+  sentAt = formatDateTime(new Date()),
+): SupportTicket {
+  const content = getValidatedEmailContent(ticket.source, input);
+  const { to, subject, body, cc } = content;
+  const action = input.action ?? "reply";
   if (ticket.status === "closed") throw new Error("已关闭工单不能发送邮件");
 
   const from = input.from ?? ticket.mailbox ?? supportMailbox;
@@ -716,13 +1193,8 @@ export function sendTicketEmail(
     direction: "outbound",
     source: "agent",
     from,
-    to,
-    cc,
-    subject,
-    body,
-    bodyHtml: input.bodyHtml?.trim() || undefined,
+    ...content,
     sentAt,
-    attachments: input.attachments ?? [],
     deliveryStatus: "sent",
     includeSignature: true,
     action,
@@ -741,11 +1213,16 @@ export function sendTicketEmail(
 }
 
 export function getTicketReplyStatus(ticket: SupportTicket): TicketReplyStatus {
-  const latestMessage = getTicketMessages(ticket)
-    .filter((message) => message.action !== "forward")
-    .at(-1);
-  if (!latestMessage || latestMessage.direction === "inbound") return "unsent";
-  return latestMessage.deliveryStatus === "failed" ? "failed" : "sent";
+  const messages = getTicketMessages(ticket);
+  if (
+    messages.some(
+      (message) => message.direction === "outbound" && message.deliveryStatus === "failed",
+    )
+  ) {
+    return "failed";
+  }
+  const latestMessage = messages.filter((message) => message.action !== "forward").at(-1);
+  return latestMessage?.direction === "outbound" ? "sent" : "unsent";
 }
 
 export function completeTicketWithoutReply(
@@ -778,6 +1255,7 @@ export function retryFailedTicketEmail(
   ticket: SupportTicket,
   messageId: string,
   sentAt = formatDateTime(new Date()),
+  edits?: Pick<SendTicketEmailInput, "to" | "subject" | "body" | "bodyHtml" | "attachments">,
 ): SupportTicket {
   const messages = getTicketMessages(ticket);
   const failedMessage = messages.find(
@@ -787,30 +1265,31 @@ export function retryFailedTicketEmail(
       message.deliveryStatus === "failed",
   );
   if (!failedMessage) throw new Error("未找到可重新发送的失败邮件");
+  if (edits && ticket.status === "closed") throw new Error("已关闭工单不能发送邮件");
 
+  const content = edits
+    ? getValidatedEmailContent(ticket.source, { ...edits, cc: failedMessage.cc })
+    : {};
   const sentMessage: TicketThreadMessage = {
     ...failedMessage,
+    ...content,
     sentAt,
     deliveryStatus: "sent",
   };
-  const existingReplyIndex = ticket.replies.findIndex((reply) => reply.id === messageId);
   const sentReply: TicketReply = {
     id: messageId,
     channel: "email",
-    from: failedMessage.from,
-    to: failedMessage.to,
-    cc: failedMessage.cc,
-    subject: failedMessage.subject,
-    body: failedMessage.body,
+    from: sentMessage.from,
+    to: sentMessage.to,
+    cc: sentMessage.cc,
+    subject: sentMessage.subject,
+    body: sentMessage.body,
     sentAt,
     action: failedMessage.action,
   };
-  const replies = [...ticket.replies];
-  if (existingReplyIndex >= 0) replies[existingReplyIndex] = sentReply;
-  else replies.push(sentReply);
-
   return {
     ...ticket,
+    contact: edits && failedMessage.action !== "forward" ? sentMessage.to : ticket.contact,
     status:
       ticket.status === "closed"
         ? "closed"
@@ -821,8 +1300,8 @@ export function retryFailedTicketEmail(
           : "replied",
     unread: false,
     lastUpdatedAt: sentAt,
-    replies,
-    messages: messages.map((message) => (message.id === messageId ? sentMessage : message)),
+    replies: [...ticket.replies.filter((reply) => reply.id !== messageId), sentReply],
+    messages: [...messages.filter((message) => message !== failedMessage), sentMessage],
   };
 }
 

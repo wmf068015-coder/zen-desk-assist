@@ -18,6 +18,7 @@ import { Route as CapacityRouteImport } from './routes/capacity'
 import { Route as AuditRouteImport } from './routes/audit'
 import { Route as AdminRouteImport } from './routes/admin'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as ApiAiEmailReplyRouteImport } from './routes/api/ai-email-reply'
 
 const TicketsRoute = TicketsRouteImport.update({
   id: '/tickets',
@@ -64,6 +65,11 @@ const IndexRoute = IndexRouteImport.update({
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiAiEmailReplyRoute = ApiAiEmailReplyRouteImport.update({
+  id: '/api/ai-email-reply',
+  path: '/api/ai-email-reply',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -75,6 +81,7 @@ export interface FileRoutesByFullPath {
   '/settings': typeof SettingsRoute
   '/stats': typeof StatsRoute
   '/tickets': typeof TicketsRoute
+  '/api/ai-email-reply': typeof ApiAiEmailReplyRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -86,6 +93,7 @@ export interface FileRoutesByTo {
   '/settings': typeof SettingsRoute
   '/stats': typeof StatsRoute
   '/tickets': typeof TicketsRoute
+  '/api/ai-email-reply': typeof ApiAiEmailReplyRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -98,6 +106,7 @@ export interface FileRoutesById {
   '/settings': typeof SettingsRoute
   '/stats': typeof StatsRoute
   '/tickets': typeof TicketsRoute
+  '/api/ai-email-reply': typeof ApiAiEmailReplyRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -111,6 +120,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/stats'
     | '/tickets'
+    | '/api/ai-email-reply'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -122,6 +132,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/stats'
     | '/tickets'
+    | '/api/ai-email-reply'
   id:
     | '__root__'
     | '/'
@@ -133,6 +144,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/stats'
     | '/tickets'
+    | '/api/ai-email-reply'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -145,6 +157,7 @@ export interface RootRouteChildren {
   SettingsRoute: typeof SettingsRoute
   StatsRoute: typeof StatsRoute
   TicketsRoute: typeof TicketsRoute
+  ApiAiEmailReplyRoute: typeof ApiAiEmailReplyRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -212,6 +225,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/ai-email-reply': {
+      id: '/api/ai-email-reply'
+      path: '/api/ai-email-reply'
+      fullPath: '/api/ai-email-reply'
+      preLoaderRoute: typeof ApiAiEmailReplyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -225,6 +245,7 @@ const rootRouteChildren: RootRouteChildren = {
   SettingsRoute: SettingsRoute,
   StatsRoute: StatsRoute,
   TicketsRoute: TicketsRoute,
+  ApiAiEmailReplyRoute: ApiAiEmailReplyRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

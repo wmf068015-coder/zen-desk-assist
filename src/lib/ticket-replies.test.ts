@@ -1,5 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { findMockAmazonOrder } from "./mock-amazon-orders.ts";
 import {
   appendTicketReply,
   buildTicketReplyDraft,
@@ -7,7 +8,11 @@ import {
   getTicketReplyStatus,
   getTicketMessages,
   getTicketDisplayBody,
+  getTicketReceivedAt,
+  getTicketReceiptCountdown,
+  getTicketSender,
   initialSupportTickets,
+  isAmazonPlatformEmail,
   markTicketProcessing,
   retryFailedTicketEmail,
   sendTicketEmail,
@@ -31,7 +36,102 @@ const baseTicket: SupportTicket = {
   replies: [],
 };
 
+describe("ticket receipt countdown", () => {
+  it("uses the latest inbound date even after a reply has been sent", () => {
+    const [firstMessage] = getTicketMessages(baseTicket);
+    const latestInbound = { ...firstMessage, id: "second-inbound", sentAt: "2026-05-11 10:00" };
+    const updated = sendTicketEmail(
+      { ...baseTicket, messages: [firstMessage, latestInbound] },
+      { to: baseTicket.contact, subject: "Reply", body: "Hello" },
+      "2026-05-11 10:30",
+    );
+
+    assert.equal(getTicketReceivedAt(baseTicket), baseTicket.submittedAt);
+    assert.equal(getTicketReceivedAt(updated), latestInbound.sentAt);
+    assert.deepEqual(
+      getTicketReceiptCountdown(
+        getTicketReceivedAt(updated),
+        new Date("2026-05-11T10:30").getTime(),
+      ),
+      { label: "23:30:00", remainingHours: 24 },
+    );
+  });
+
+  it("counts down from 24 hours and expires at the deadline", () => {
+    const receivedAt = "2026-05-11T09:42:00+08:00";
+    const receivedTime = Date.parse(receivedAt);
+    const deadline = receivedTime + 24 * 60 * 60 * 1000;
+
+    assert.deepEqual(getTicketReceiptCountdown(receivedAt, receivedTime), {
+      label: "24:00:00",
+      remainingHours: 24,
+    });
+    assert.deepEqual(getTicketReceiptCountdown(receivedAt, deadline - 1), {
+      label: "00:00:01",
+      remainingHours: 1,
+    });
+    assert.deepEqual(getTicketReceiptCountdown(receivedAt, deadline), {
+      label: "逾期",
+      remainingHours: null,
+    });
+    assert.equal(getTicketReceiptCountdown("invalid", receivedTime), null);
+  });
+});
+
+describe("Amazon sender filtering", () => {
+  it("matches platform notices and keeps buyer messages from the marketplace subdomain", () => {
+    const notices = initialSupportTickets.filter(isAmazonPlatformEmail);
+    assert.ok(notices.length >= 3);
+    assert.ok(notices.some((ticket) => getTicketSender(ticket).endsWith("@AMAZON.COM")));
+
+    const buyer = initialSupportTickets.find(
+      (ticket) => ticket.relatedOrderId === "999-0000000-0000014" && ticket.replies.length > 0,
+    )!;
+    assert.ok(getTicketSender(buyer).endsWith("@marketplace.amazon.com"));
+    assert.equal(isAmazonPlatformEmail(buyer), false);
+  });
+
+  it("uses the latest inbound sender and matches only the exact domain on Amazon cases", () => {
+    const ticket = { ...baseTicket, source: "amazon_email" as const };
+    const [inbound] = getTicketMessages(ticket);
+    const notification = { ...inbound, id: "platform", from: "Amazon <notice@AMAZON.COM>" };
+    const outbound = {
+      ...inbound,
+      id: "reply",
+      direction: "outbound" as const,
+      from: "service@example.com",
+    };
+    const caseWithNotification = { ...ticket, messages: [inbound, notification, outbound] };
+    assert.equal(getTicketSender(caseWithNotification), notification.from);
+    assert.equal(isAmazonPlatformEmail(caseWithNotification), true);
+    assert.equal(isAmazonPlatformEmail({ ...caseWithNotification, source: "email" }), false);
+    assert.equal(
+      isAmazonPlatformEmail({ ...ticket, contact: "notice@amazon.com.example.org" }),
+      false,
+    );
+  });
+});
+
 describe("ticket email replies", () => {
+  it("provides a complete product card for every Amazon mock email's order", () => {
+    const amazonTickets = initialSupportTickets.filter(
+      (ticket) => ticket.source === "amazon_email",
+    );
+    assert.ok(amazonTickets.length > 0);
+
+    for (const ticket of amazonTickets) {
+      assert.ok(ticket.relatedOrderId, ticket.id);
+      const order = findMockAmazonOrder(ticket.relatedOrderId);
+      assert.ok(order?.products.length, ticket.relatedOrderId);
+      for (const product of order.products) {
+        assert.ok(product.name.trim());
+        assert.match(product.asin, /^[A-Z0-9]{10}$/);
+        assert.ok(product.imageUrl.startsWith("/mock-products/"));
+        assert.equal(new URL(product.url).protocol, "https:");
+      }
+    }
+  });
+
   it("limits Amazon attachment totals to 20MB across multiple uploads", () => {
     const attachment = {
       id: "size-test",
@@ -233,6 +333,52 @@ describe("ticket email replies", () => {
     assert.equal(getTicketReplyStatus(retried), "sent");
     assert.equal(getTicketMessages(retried).at(-1)?.deliveryStatus, "sent");
     assert.equal(retried.lastUpdatedAt, "2026-05-11 10:05");
+  });
+
+  it("provides several failed-send cases that can be resent in each inbox", () => {
+    for (const source of ["email", "web_widget", "amazon_email"] as const) {
+      const tickets = initialSupportTickets.filter(
+        (ticket) => ticket.source === source && getTicketReplyStatus(ticket) === "failed",
+      );
+      assert.ok(tickets.length >= 3, source);
+      const ticket = tickets[0];
+      const messages = getTicketMessages(ticket);
+      const failed = messages.find((message) => message.deliveryStatus === "failed");
+      assert.ok(failed, source);
+
+      const retried = retryFailedTicketEmail(ticket, failed.id);
+      assert.equal(getTicketReplyStatus(retried), "sent");
+      assert.equal(retried.messages?.length, messages.length);
+      assert.equal(retried.messages?.at(-1)?.id, failed.id);
+      assert.throws(() => retryFailedTicketEmail(retried, failed.id), /未找到可重新发送/);
+    }
+  });
+
+  it("resends an edited failed reply in the same thread after a customer follow-up", () => {
+    const ticket = initialSupportTickets.find(
+      (item) => item.source === "amazon_email" && getTicketReplyStatus(item) === "failed",
+    );
+    assert.ok(ticket);
+    const [inbound, failed] = getTicketMessages(ticket);
+    const followUp = { ...inbound, id: "follow-up", sentAt: "2027-01-01 10:00" };
+    const thread = { ...ticket, messages: [inbound, failed, followUp] };
+    assert.equal(getTicketReplyStatus(thread), "failed");
+
+    const retried = retryFailedTicketEmail(thread, failed.id, "2027-01-01 10:05", {
+      to: "corrected@example.com",
+      subject: failed.subject,
+      body: " Updated reply ",
+      bodyHtml: "<p>Updated reply</p>",
+      attachments: [],
+    });
+    assert.deepEqual(
+      getTicketMessages(retried).map((message) => message.id),
+      [inbound.id, followUp.id, failed.id],
+    );
+    assert.equal(getTicketReplyStatus(retried), "sent");
+    assert.equal(retried.replies.at(-1)?.body, "Updated reply");
+    assert.equal(retried.contact, "corrected@example.com");
+    assert.equal(retried.messages?.at(-1)?.bodyHtml, "<p>Updated reply</p>");
   });
 
   it("forwards an email without replacing the buyer email or reply status", () => {
