@@ -1148,15 +1148,18 @@ export function buildTicketReplyDraft(ticket: SupportTicket): TicketEmailDraft {
   };
 }
 
+export const AMAZON_ATTACHMENT_LIMIT_MB = 10;
+
 export function validateTicketAttachmentSize(
   source: TicketOrigin,
   attachments: TicketAttachment[],
 ) {
   if (
     source === "amazon_email" &&
-    attachments.reduce((total, item) => total + (item.sizeBytes ?? 0), 0) > 20 * 1024 * 1024
+    attachments.reduce((total, item) => total + (item.sizeBytes ?? 0), 0) >
+      AMAZON_ATTACHMENT_LIMIT_MB * 1024 * 1024
   ) {
-    throw new Error("Amazon邮件附件总大小不能超过20MB");
+    throw new Error(`Amazon 邮件附件总大小不能超过 ${AMAZON_ATTACHMENT_LIMIT_MB} MB`);
   }
 }
 
@@ -1276,6 +1279,7 @@ export function retryFailedTicketEmail(
   );
   if (!failedMessage) throw new Error("未找到可重新发送的失败邮件");
   if (edits && ticket.status === "closed") throw new Error("已关闭工单不能发送邮件");
+  if (!edits) validateTicketAttachmentSize(ticket.source, failedMessage.attachments);
 
   const content = edits
     ? getValidatedEmailContent(ticket.source, { ...edits, cc: failedMessage.cc })

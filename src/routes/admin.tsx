@@ -1,5 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { AmazonMailboxAssignments } from "@/components/AmazonMailboxAssignments";
 import { AppSidebar } from "@/components/AppSidebar";
 import {
   Dialog,
@@ -10,6 +11,11 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import {
+  applyAmazonMailboxState,
+  emptyAmazonMailboxState,
+  subscribeAmazonMailboxState,
+} from "@/lib/amazon-mailboxes";
 import {
   DEFAULT_SUPPORT_ACCOUNTS,
   readSupportAccounts,
@@ -109,7 +115,12 @@ const initialCustomEndDate = formatDateInput(initialLatestTicketTimestamp);
 const initialCustomStartDate = formatDateInput(initialLatestTicketTimestamp - 30 * DAY_IN_MS);
 
 function AdminPage() {
-  const [tickets, setTickets] = useState(initialSupportTickets);
+  const [ticketRecords, setTickets] = useState(initialSupportTickets);
+  const [amazonMailboxState, setAmazonMailboxState] = useState(emptyAmazonMailboxState);
+  const tickets = useMemo(
+    () => applyAmazonMailboxState(ticketRecords, amazonMailboxState),
+    [ticketRecords, amazonMailboxState],
+  );
   const [accounts, setAccounts] = useState(DEFAULT_SUPPORT_ACCOUNTS);
   const [activeView, setActiveView] = useState<AdminView>("assignments");
   const [assignmentSource, setAssignmentSource] = useState<SupportTicket["source"]>("email");
@@ -137,6 +148,8 @@ function AdminPage() {
     syncAccounts();
     return subscribeSupportAccounts(syncAccounts);
   }, []);
+
+  useEffect(() => subscribeAmazonMailboxState(setAmazonMailboxState), []);
 
   const ticketRows = useMemo(
     () =>
@@ -348,6 +361,40 @@ function AdminPage() {
     });
   };
 
+  const assignmentTabs = (
+    <div className="grid grid-cols-3 border-b px-4" role="group" aria-label="分配类型">
+      {(
+        [
+          { value: "email", label: "ERP邮件分配", icon: Mail },
+          { value: "web_widget", label: "客服工单分配", icon: Inbox },
+          { value: "amazon_email", label: "Amazon邮件分配", icon: Mail },
+        ] as const
+      ).map(({ value, label, icon: Icon }) => (
+        <button
+          key={value}
+          type="button"
+          aria-pressed={assignmentSource === value}
+          onClick={() => {
+            setAssignmentSource(value);
+            setAssignmentPage(1);
+            setSelectedIds([]);
+            setBatchAssignee("");
+            setBatchAssignmentOpen(false);
+          }}
+          className={cn(
+            "inline-flex h-11 items-center justify-center gap-1.5 border-b-2 text-xs font-medium transition-colors",
+            assignmentSource === value
+              ? "border-primary text-primary"
+              : "border-transparent text-muted-foreground hover:text-foreground",
+          )}
+        >
+          <Icon className="h-3.5 w-3.5" />
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+
   return (
     <div className="flex h-screen overflow-hidden bg-muted/20">
       <AppSidebar />
@@ -455,246 +502,220 @@ function AdminPage() {
                 </section>
 
                 <section className="min-w-0 overflow-hidden rounded-md border bg-card">
-                  <div
-                    className="grid grid-cols-3 border-b px-4"
-                    role="group"
-                    aria-label="分配类型"
-                  >
-                    {(
-                      [
-                        { value: "email", label: "ERP邮件分配", icon: Mail },
-                        { value: "web_widget", label: "客服工单分配", icon: Inbox },
-                        { value: "amazon_email", label: "Amazon邮件分配", icon: Mail },
-                      ] as const
-                    ).map(({ value, label, icon: Icon }) => (
-                      <button
-                        key={value}
-                        type="button"
-                        aria-pressed={assignmentSource === value}
-                        onClick={() => {
-                          setAssignmentSource(value);
-                          setAssignmentPage(1);
-                          setSelectedIds([]);
-                          setBatchAssignee("");
-                          setBatchAssignmentOpen(false);
-                        }}
-                        className={cn(
-                          "inline-flex h-11 items-center justify-center gap-1.5 border-b-2 text-xs font-medium transition-colors",
-                          assignmentSource === value
-                            ? "border-primary text-primary"
-                            : "border-transparent text-muted-foreground hover:text-foreground",
-                        )}
-                      >
-                        <Icon className="h-3.5 w-3.5" />
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3">
-                    <div>
-                      <h2 className="text-sm font-semibold">{assignmentLabel}处理人分配</h2>
-                      <p className="mt-0.5 text-[11px] text-muted-foreground">
-                        当前显示 {filteredTickets.length} 条 {assignmentLabel} · 收件时间由近到远
-                      </p>
-                    </div>
-                    <div className="flex flex-wrap items-center justify-end gap-2">
-                      <select
-                        value={assignmentTimeRange}
-                        onChange={(event) =>
-                          changeAssignmentTimeRange(event.target.value as AssignmentTimeRange)
-                        }
-                        aria-label="按收件时间筛选"
-                        className="h-9 rounded-md border bg-background px-2.5 text-xs outline-none focus:border-primary"
-                      >
-                        <option value="all">全部时间</option>
-                        <option value="1">近 24 小时</option>
-                        <option value="7">近 7 天</option>
-                        <option value="30">近 1 个月</option>
-                        <option value="90">近 3 个月</option>
-                        <option value="180">近 6 个月</option>
-                        <option value="custom">自定义时间</option>
-                      </select>
-                      <select
-                        value={assignmentFilter}
-                        onChange={(event) =>
-                          changeAssignmentFilter(event.target.value as AssignmentFilter)
-                        }
-                        aria-label="按处理人筛选"
-                        className="h-9 rounded-md border bg-background px-2.5 text-xs outline-none focus:border-primary"
-                      >
-                        <option value="all">全部处理人</option>
-                        <option value="unassigned">未分配</option>
-                        {SUPPORT_AGENTS.map((agent) => (
-                          <option key={agent} value={agent}>
-                            {agent}
-                          </option>
-                        ))}
-                      </select>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setBatchAssignee("");
-                          setBatchAssignmentOpen(true);
-                        }}
-                        disabled={selectedIds.length === 0}
-                        className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-40"
-                      >
-                        <UserCog className="h-3.5 w-3.5" />
-                        批量分配
-                      </button>
-                      <div className="relative w-72">
-                        <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-                        <input
-                          value={query}
-                          onChange={(event) => changeQuery(event.target.value)}
-                          placeholder="搜索工单号、主题、邮箱或处理人"
-                          className="h-9 w-full rounded-md border bg-background pl-8 pr-8 text-xs outline-none focus:border-primary"
-                        />
-                        {query && (
+                  {assignmentTabs}
+                  {assignmentSource === "amazon_email" ? (
+                    <AmazonMailboxAssignments
+                      accounts={accounts}
+                      tickets={ticketRecords}
+                      owners={amazonMailboxState.owners}
+                    />
+                  ) : (
+                    <>
+                      <div className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3">
+                        <div>
+                          <h2 className="text-sm font-semibold">{assignmentLabel}处理人分配</h2>
+                          <p className="mt-0.5 text-[11px] text-muted-foreground">
+                            当前显示 {filteredTickets.length} 条 {assignmentLabel} · 收件时间由近到远
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-end gap-2">
+                          <select
+                            value={assignmentTimeRange}
+                            onChange={(event) =>
+                              changeAssignmentTimeRange(event.target.value as AssignmentTimeRange)
+                            }
+                            aria-label="按收件时间筛选"
+                            className="h-9 rounded-md border bg-background px-2.5 text-xs outline-none focus:border-primary"
+                          >
+                            <option value="all">全部时间</option>
+                            <option value="1">近 24 小时</option>
+                            <option value="7">近 7 天</option>
+                            <option value="30">近 1 个月</option>
+                            <option value="90">近 3 个月</option>
+                            <option value="180">近 6 个月</option>
+                            <option value="custom">自定义时间</option>
+                          </select>
+                          <select
+                            value={assignmentFilter}
+                            onChange={(event) =>
+                              changeAssignmentFilter(event.target.value as AssignmentFilter)
+                            }
+                            aria-label="按处理人筛选"
+                            className="h-9 rounded-md border bg-background px-2.5 text-xs outline-none focus:border-primary"
+                          >
+                            <option value="all">全部处理人</option>
+                            <option value="unassigned">未分配</option>
+                            {SUPPORT_AGENTS.map((agent) => (
+                              <option key={agent} value={agent}>
+                                {agent}
+                              </option>
+                            ))}
+                          </select>
                           <button
                             type="button"
-                            onClick={() => changeQuery("")}
-                            aria-label="清空搜索"
-                            className="absolute right-1.5 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:bg-muted"
+                            onClick={() => {
+                              setBatchAssignee("");
+                              setBatchAssignmentOpen(true);
+                            }}
+                            disabled={selectedIds.length === 0}
+                            className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-40"
                           >
-                            <X className="h-3.5 w-3.5" />
+                            <UserCog className="h-3.5 w-3.5" />
+                            批量分配
                           </button>
+                          <div className="relative w-72">
+                            <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                            <input
+                              value={query}
+                              onChange={(event) => changeQuery(event.target.value)}
+                              placeholder="搜索工单号、主题、邮箱或处理人"
+                              className="h-9 w-full rounded-md border bg-background pl-8 pr-8 text-xs outline-none focus:border-primary"
+                            />
+                            {query && (
+                              <button
+                                type="button"
+                                onClick={() => changeQuery("")}
+                                aria-label="清空搜索"
+                                className="absolute right-1.5 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:bg-muted"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      {assignmentTimeRange === "custom" && (
+                        <div className="flex flex-wrap items-center gap-2 border-b bg-muted/15 px-4 py-2">
+                          <label className="inline-flex items-center gap-2 text-[11px] text-muted-foreground">
+                            开始日期
+                            <input
+                              type="date"
+                              value={customStartDate}
+                              max={customEndDate || undefined}
+                              onChange={(event) => {
+                                setCustomStartDate(event.target.value);
+                                setAssignmentPage(1);
+                                setSelectedIds([]);
+                              }}
+                              className="h-8 rounded-md border bg-background px-2 text-xs text-foreground outline-none focus:border-primary"
+                            />
+                          </label>
+                          <span className="text-xs text-muted-foreground">至</span>
+                          <label className="inline-flex items-center gap-2 text-[11px] text-muted-foreground">
+                            结束日期
+                            <input
+                              type="date"
+                              value={customEndDate}
+                              min={customStartDate || undefined}
+                              onChange={(event) => {
+                                setCustomEndDate(event.target.value);
+                                setAssignmentPage(1);
+                                setSelectedIds([]);
+                              }}
+                              className="h-8 rounded-md border bg-background px-2 text-xs text-foreground outline-none focus:border-primary"
+                            />
+                          </label>
+                          {customRangeError && (
+                            <span className="text-[11px] font-medium text-destructive">
+                              {customRangeError}
+                            </span>
+                          )}
+                        </div>
+                      )}
+
+                      <div className="flex min-h-12 flex-wrap items-center justify-between gap-3 border-b bg-muted/15 px-4 py-2">
+                        <div className="flex items-center gap-2 text-xs">
+                          <span className="font-medium">已选择 {selectedIds.length} 项</span>
+                          {selectedIds.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setSelectedIds([])}
+                              className="inline-flex h-7 items-center gap-1 rounded px-2 text-muted-foreground hover:bg-muted hover:text-foreground"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                              清空选择
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="max-h-[1200px] overflow-y-auto">
+                        <table className="w-full table-fixed text-left">
+                          <thead className="sticky top-0 z-10 bg-muted text-[11px] text-muted-foreground">
+                            <tr>
+                              <th className="w-[9%] px-2 py-2.5 font-medium">
+                                <input
+                                  ref={selectAllRef}
+                                  type="checkbox"
+                                  checked={allVisibleSelected}
+                                  onChange={toggleAllVisible}
+                                  disabled={visibleIds.length === 0}
+                                  aria-label="全选当前页"
+                                  className="h-4 w-4 rounded border-border accent-primary"
+                                />
+                              </th>
+                              <th className="w-[31%] px-2 py-2.5 font-medium">{assignmentLabel}</th>
+                              <th className="w-[22%] px-2 py-2.5 font-medium">买家邮箱</th>
+                              <th className="w-[14%] px-2 py-2.5 font-medium">来源</th>
+                              <th className="w-[24%] px-2 py-2.5 font-medium">处理人</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y">
+                            {paginatedTickets.map((ticket) => (
+                              <TicketAssignmentRow
+                                key={ticket.id}
+                                ticket={ticket}
+                                selected={selectedIdSet.has(ticket.id)}
+                                onToggle={() => toggleTicket(ticket.id)}
+                                onAssign={(value) => assignTicket(ticket, value)}
+                              />
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+
+                      {filteredTickets.length === 0 && (
+                        <div className="flex h-44 flex-col items-center justify-center text-sm text-muted-foreground">
+                          <UserCog className="mb-2 h-6 w-6 opacity-50" />
+                          当前条件下没有{isEmailAssignmentSource(assignmentSource) ? "邮件" : "工单"}
+                        </div>
+                      )}
+
+                      <div className="flex min-h-12 flex-wrap items-center justify-between gap-3 border-t bg-card px-4 py-2.5 text-[11px] text-muted-foreground">
+                        <span>共 {filteredTickets.length} 条</span>
+                        {totalAssignmentPages > 1 && (
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setAssignmentPage((page) => Math.max(1, page - 1))}
+                              disabled={currentAssignmentPage === 1}
+                              aria-label="上一页"
+                              title="上一页"
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-md border bg-background text-foreground hover:bg-muted disabled:cursor-not-allowed disabled:opacity-35"
+                            >
+                              <ChevronLeft className="h-4 w-4" />
+                            </button>
+                            <span className="min-w-16 text-center text-xs tabular-nums text-foreground">
+                              {currentAssignmentPage} / {totalAssignmentPages}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setAssignmentPage((page) => Math.min(totalAssignmentPages, page + 1))
+                              }
+                              disabled={currentAssignmentPage === totalAssignmentPages}
+                              aria-label="下一页"
+                              title="下一页"
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-md border bg-background text-foreground hover:bg-muted disabled:cursor-not-allowed disabled:opacity-35"
+                            >
+                              <ChevronRight className="h-4 w-4" />
+                            </button>
+                          </div>
                         )}
                       </div>
-                    </div>
-                  </div>
-
-                  {assignmentTimeRange === "custom" && (
-                    <div className="flex flex-wrap items-center gap-2 border-b bg-muted/15 px-4 py-2">
-                      <label className="inline-flex items-center gap-2 text-[11px] text-muted-foreground">
-                        开始日期
-                        <input
-                          type="date"
-                          value={customStartDate}
-                          max={customEndDate || undefined}
-                          onChange={(event) => {
-                            setCustomStartDate(event.target.value);
-                            setAssignmentPage(1);
-                            setSelectedIds([]);
-                          }}
-                          className="h-8 rounded-md border bg-background px-2 text-xs text-foreground outline-none focus:border-primary"
-                        />
-                      </label>
-                      <span className="text-xs text-muted-foreground">至</span>
-                      <label className="inline-flex items-center gap-2 text-[11px] text-muted-foreground">
-                        结束日期
-                        <input
-                          type="date"
-                          value={customEndDate}
-                          min={customStartDate || undefined}
-                          onChange={(event) => {
-                            setCustomEndDate(event.target.value);
-                            setAssignmentPage(1);
-                            setSelectedIds([]);
-                          }}
-                          className="h-8 rounded-md border bg-background px-2 text-xs text-foreground outline-none focus:border-primary"
-                        />
-                      </label>
-                      {customRangeError && (
-                        <span className="text-[11px] font-medium text-destructive">
-                          {customRangeError}
-                        </span>
-                      )}
-                    </div>
+                    </>
                   )}
-
-                  <div className="flex min-h-12 flex-wrap items-center justify-between gap-3 border-b bg-muted/15 px-4 py-2">
-                    <div className="flex items-center gap-2 text-xs">
-                      <span className="font-medium">已选择 {selectedIds.length} 项</span>
-                      {selectedIds.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => setSelectedIds([])}
-                          className="inline-flex h-7 items-center gap-1 rounded px-2 text-muted-foreground hover:bg-muted hover:text-foreground"
-                        >
-                          <X className="h-3.5 w-3.5" />
-                          清空选择
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="max-h-[1200px] overflow-y-auto">
-                    <table className="w-full table-fixed text-left">
-                      <thead className="sticky top-0 z-10 bg-muted text-[11px] text-muted-foreground">
-                        <tr>
-                          <th className="w-[9%] px-2 py-2.5 font-medium">
-                            <input
-                              ref={selectAllRef}
-                              type="checkbox"
-                              checked={allVisibleSelected}
-                              onChange={toggleAllVisible}
-                              disabled={visibleIds.length === 0}
-                              aria-label="全选当前页"
-                              className="h-4 w-4 rounded border-border accent-primary"
-                            />
-                          </th>
-                          <th className="w-[31%] px-2 py-2.5 font-medium">{assignmentLabel}</th>
-                          <th className="w-[22%] px-2 py-2.5 font-medium">
-                            {assignmentSource === "amazon_email" ? "发件地址" : "买家邮箱"}
-                          </th>
-                          <th className="w-[14%] px-2 py-2.5 font-medium">来源</th>
-                          <th className="w-[24%] px-2 py-2.5 font-medium">处理人</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y">
-                        {paginatedTickets.map((ticket) => (
-                          <TicketAssignmentRow
-                            key={ticket.id}
-                            ticket={ticket}
-                            selected={selectedIdSet.has(ticket.id)}
-                            onToggle={() => toggleTicket(ticket.id)}
-                            onAssign={(value) => assignTicket(ticket, value)}
-                          />
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-
-                  {filteredTickets.length === 0 && (
-                    <div className="flex h-44 flex-col items-center justify-center text-sm text-muted-foreground">
-                      <UserCog className="mb-2 h-6 w-6 opacity-50" />
-                      当前条件下没有{isEmailAssignmentSource(assignmentSource) ? "邮件" : "工单"}
-                    </div>
-                  )}
-
-                  <div className="flex min-h-12 flex-wrap items-center justify-between gap-3 border-t bg-card px-4 py-2.5 text-[11px] text-muted-foreground">
-                    <span>共 {filteredTickets.length} 条</span>
-                    {totalAssignmentPages > 1 && (
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setAssignmentPage((page) => Math.max(1, page - 1))}
-                          disabled={currentAssignmentPage === 1}
-                          aria-label="上一页"
-                          title="上一页"
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-md border bg-background text-foreground hover:bg-muted disabled:cursor-not-allowed disabled:opacity-35"
-                        >
-                          <ChevronLeft className="h-4 w-4" />
-                        </button>
-                        <span className="min-w-16 text-center text-xs tabular-nums text-foreground">
-                          {currentAssignmentPage} / {totalAssignmentPages}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setAssignmentPage((page) => Math.min(totalAssignmentPages, page + 1))
-                          }
-                          disabled={currentAssignmentPage === totalAssignmentPages}
-                          aria-label="下一页"
-                          title="下一页"
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-md border bg-background text-foreground hover:bg-muted disabled:cursor-not-allowed disabled:opacity-35"
-                        >
-                          <ChevronRight className="h-4 w-4" />
-                        </button>
-                      </div>
-                    )}
-                  </div>
                 </section>
               </div>
             </>

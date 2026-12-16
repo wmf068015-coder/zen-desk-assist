@@ -11,13 +11,27 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
   Pagination,
   PaginationContent,
   PaginationEllipsis,
   PaginationItem,
 } from "@/components/ui/pagination";
-import { Toggle } from "@/components/ui/toggle";
 import {
+  applyAmazonMailboxState,
+  emptyAmazonMailboxState,
+  normalizeAmazonMailbox,
+  saveAmazonTicketProgress,
+  subscribeAmazonMailboxState,
+} from "@/lib/amazon-mailboxes";
+import {
+  AMAZON_ATTACHMENT_LIMIT_MB,
   buildTicketReplyDraft,
   completeTicketWithoutReply,
   formatDateTime,
@@ -63,6 +77,7 @@ import {
   Bold,
   Check,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Download,
@@ -139,6 +154,14 @@ const statusFilters: Array<{ value: TicketFilter; label: string }> = [
   { value: "failed", label: "发送失败" },
 ];
 
+const amazonMessageFilters = {
+  all: { label: "全部消息", buttonLabel: "全部消息" },
+  buyer: { label: "只看买家消息", buttonLabel: "只看买家" },
+  nonBuyer: { label: "只看非买家消息", buttonLabel: "只看非买家" },
+} as const;
+
+type AmazonMessageFilter = keyof typeof amazonMessageFilters;
+
 function toggleTicketStatusFilter(current: TicketFilter[], value: TicketFilter): TicketFilter[] {
   if (current.includes(value)) return current.filter((filter) => filter !== value);
   if (value === "failed") return ["failed"];
@@ -146,7 +169,12 @@ function toggleTicketStatusFilter(current: TicketFilter[], value: TicketFilter):
 }
 
 function TicketsPage() {
-  const [tickets, setTickets] = useState(initialSupportTickets);
+  const [ticketRecords, setTickets] = useState(initialSupportTickets);
+  const [amazonMailboxState, setAmazonMailboxState] = useState(emptyAmazonMailboxState);
+  const tickets = useMemo(
+    () => applyAmazonMailboxState(ticketRecords, amazonMailboxState),
+    [ticketRecords, amazonMailboxState],
+  );
   const [activeId, setActiveId] = useState(initialSupportTickets[0]?.id ?? "");
   const [statusFiltersSelected, setStatusFiltersSelected] = useState<TicketFilter[]>([]);
   const [page, setPage] = useState(1);
@@ -157,7 +185,7 @@ function TicketsPage() {
   const [customStartDate, setCustomStartDate] = useState("2026-05-18");
   const [customEndDate, setCustomEndDate] = useState("2026-08-18");
   const [query, setQuery] = useState("");
-  const [buyersOnly, setBuyersOnly] = useState(false);
+  const [amazonMessageFilter, setAmazonMessageFilter] = useState<AmazonMessageFilter>("all");
   const [replyExpanded, setReplyExpanded] = useState(false);
   const [orderDetailsOpen, setOrderDetailsOpen] = useState(false);
   const [amazonResolveReminderOpen, setAmazonResolveReminderOpen] = useState(false);
@@ -224,6 +252,8 @@ function TicketsPage() {
     return subscribeTicketAssignments(syncAssignments);
   }, []);
 
+  useEffect(() => subscribeAmazonMailboxState(setAmazonMailboxState), []);
+
   useEffect(() => {
     if (!replyExpanded) return;
 
@@ -275,7 +305,10 @@ function TicketsPage() {
           tickets
             .filter((ticket) => ticket.source === sourceFilter && isEmailOrigin(ticket.source))
             .map((ticket) => ticket.mailbox)
-            .filter((mailbox): mailbox is string => Boolean(mailbox)),
+            .filter((mailbox): mailbox is string => Boolean(mailbox))
+            .map((mailbox) =>
+              sourceFilter === "amazon_email" ? normalizeAmazonMailbox(mailbox) : mailbox,
+            ),
         ),
       ).sort(),
     [sourceFilter, tickets],
@@ -316,11 +349,21 @@ function TicketsPage() {
           return false;
         }
         if (ticket.source !== sourceFilter) return false;
-        if (buyersOnly && isAmazonPlatformEmail(ticket)) return false;
+        if (
+          ticket.source === "amazon_email" &&
+          amazonMessageFilter !== "all" &&
+          isAmazonPlatformEmail(ticket) !== (amazonMessageFilter === "nonBuyer")
+        ) {
+          return false;
+        }
+        const mailbox =
+          sourceFilter === "amazon_email"
+            ? normalizeAmazonMailbox(ticket.mailbox ?? "")
+            : ticket.mailbox;
         if (
           isEmailOrigin(sourceFilter) &&
           mailboxFilter !== "all" &&
-          ticket.mailbox !== mailboxFilter
+          mailbox !== mailboxFilter
         ) {
           return false;
         }
@@ -347,7 +390,7 @@ function TicketsPage() {
     customRangeError,
     customStartDate,
     assigneeFilter,
-    buyersOnly,
+    amazonMessageFilter,
     latestReceivedTimestamp,
     query,
     sourceFilter,
@@ -369,7 +412,7 @@ function TicketsPage() {
     assigneeFilter,
     customEndDate,
     customStartDate,
-    buyersOnly,
+    amazonMessageFilter,
     mailboxFilter,
     query,
     sourceFilter,
@@ -408,16 +451,37 @@ function TicketsPage() {
   const threadAttachments = activeMessages.flatMap((message) =>
     message.attachments.map((attachment) => ({ attachment, message })),
   );
-  const updateTicket = (ticketId: string, updater: (ticket: SupportTicket) => SupportTicket) => {
+  const updateTicket = (
+    ticketId: string,
+    updater: (ticket: SupportTicket) => SupportTicket,
+  ) => {
+    const ticket = tickets.find((item) => item.id === ticketId);
+    if (ticket?.source === "amazon_email") {
+      try {
+        saveAmazonTicketProgress(
+          updater(ticket),
+          amazonMailboxState.progress[ticketId]?.ticket,
+        );
+        return true;
+      } catch (error) {
+        toast.error("邮件处理结果未保存", {
+          description: error instanceof Error ? error.message : undefined,
+        });
+        return false;
+      }
+    }
     setTickets((current) =>
       current.map((ticket) => (ticket.id === ticketId ? updater(ticket) : ticket)),
     );
+    return true;
   };
 
   const selectTicket = (ticketId: string) => {
     setAmazonResolveReminderOpen(false);
     setActiveId(ticketId);
-    updateTicket(ticketId, (ticket) => ({ ...ticket, unread: false }));
+    if (tickets.find((ticket) => ticket.id === ticketId)?.unread) {
+      updateTicket(ticketId, (ticket) => ({ ...ticket, unread: false }));
+    }
   };
 
   const updateDraft = (patch: Partial<ReplyDraftState>) => {
@@ -525,9 +589,11 @@ function TicketsPage() {
         : sendTicketEmail(activeTicket, input, sentAt);
       const forwarded = updated.replies.at(-1)?.action === "forward";
       const keepProcessing = processingSelections[activeTicket.id];
-      updateTicket(activeTicket.id, () =>
-        forwarded ? updated : { ...updated, status: keepProcessing ? "processing" : "closed" },
+      const saved = updateTicket(
+        activeTicket.id,
+        () => (forwarded ? updated : { ...updated, status: keepProcessing ? "processing" : "closed" }),
       );
+      if (!saved) return;
       setReplyDrafts((current) => ({
         ...current,
         [activeTicket.id]: {
@@ -553,18 +619,14 @@ function TicketsPage() {
 
   const toggleProcessing = (checked: boolean) => {
     if (!activeTicket) return;
+    const saved = updateTicket(activeTicket.id, (ticket) =>
+      checked
+        ? markTicketProcessing(ticket)
+        : { ...ticket, status: ticket.replies.length > 0 ? "replied" : "new" },
+    );
+    if (!saved) return;
     setProcessingSelections((current) => ({ ...current, [activeTicket.id]: checked }));
-    if (!checked) {
-      updateTicket(activeTicket.id, (ticket) => ({
-        ...ticket,
-        status: ticket.replies.length > 0 ? "replied" : "new",
-      }));
-      toast.success("已取消持续处理标记");
-    } else {
-      const updated = markTicketProcessing(activeTicket);
-      updateTicket(activeTicket.id, () => updated);
-      toast.success("已标记为持续处理");
-    }
+    toast.success(checked ? "已标记为持续处理" : "已取消持续处理标记");
   };
 
   const markAsCompleted = () => {
@@ -574,7 +636,7 @@ function TicketsPage() {
       return;
     }
     const updated = completeTicketWithoutReply(activeTicket);
-    updateTicket(activeTicket.id, () => updated);
+    if (!updateTicket(activeTicket.id, () => updated)) return;
     setProcessingSelections((current) => ({ ...current, [activeTicket.id]: false }));
     setReplyExpanded(false);
     if (activeTicket.source === "amazon_email") {
@@ -639,7 +701,7 @@ function TicketsPage() {
     if (!activeTicket || aiRequestRef.current) return;
     try {
       const updated = retryFailedTicketEmail(activeTicket, message.id);
-      updateTicket(activeTicket.id, () => updated);
+      if (!updateTicket(activeTicket.id, () => updated)) return;
       setReplyDrafts((current) => {
         const draft = current[activeTicket.id];
         if (draft?.retryMessageId !== message.id) return current;
@@ -824,20 +886,34 @@ function TicketsPage() {
               )}
             </div>
             {sourceFilter === "amazon_email" && (
-              <Toggle
-                type="button"
-                size="sm"
-                pressed={buyersOnly}
-                onPressedChange={(pressed) => {
-                  setBuyersOnly(pressed);
-                  setPage(1);
-                }}
-                title="隐藏 Amazon 平台通知"
-                className="shrink-0 gap-1.5 whitespace-nowrap rounded-full border bg-background px-2.5 text-xs text-muted-foreground hover:text-foreground data-[state=on]:border-primary/25 data-[state=on]:bg-primary/10 data-[state=on]:text-primary [&_svg]:size-3.5"
-              >
-                <Filter aria-hidden="true" />
-                只看买家
-              </Toggle>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button
+                    type="button"
+                    aria-label={`筛选邮件来源，当前为${amazonMessageFilters[amazonMessageFilter].label}`}
+                    className={cn(
+                      "inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border bg-background px-2.5 text-xs font-medium text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/40",
+                      amazonMessageFilter !== "all" && "border-primary/25 bg-primary/10 text-primary",
+                    )}
+                  >
+                    <Filter className="size-3.5" aria-hidden="true" />
+                    {amazonMessageFilters[amazonMessageFilter].buttonLabel}
+                    <ChevronDown className="size-3" aria-hidden="true" />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuRadioGroup
+                    value={amazonMessageFilter}
+                    onValueChange={(value) => setAmazonMessageFilter(value as AmazonMessageFilter)}
+                  >
+                    {Object.entries(amazonMessageFilters).map(([value, { label }]) => (
+                      <DropdownMenuRadioItem key={value} value={value} className="text-xs">
+                        {label}
+                      </DropdownMenuRadioItem>
+                    ))}
+                  </DropdownMenuRadioGroup>
+                </DropdownMenuContent>
+              </DropdownMenu>
             )}
           </div>
 
@@ -981,7 +1057,11 @@ function TicketsPage() {
                   ticketSource={activeTicket.source}
                   onPreviewAttachment={setPreviewAttachment}
                   onQuickRetry={quickRetryFailedMessage}
-                  onEditFailed={activeTicket.status === "closed" ? undefined : editFailedMessage}
+                  onEditFailed={
+                    activeTicket.source === "amazon_email" || activeTicket.status === "closed"
+                      ? undefined
+                      : editFailedMessage
+                  }
                   retryDisabled={aiGenerating}
                 />
               ))}
@@ -1154,7 +1234,9 @@ function TicketsPage() {
                         添加附件
                       </button>
                       <span className="text-[10px] text-muted-foreground">
-                        {activeTicket.source === "amazon_email" ? "最多20MB" : "最多 5 个附件"}
+                        {activeTicket.source === "amazon_email"
+                          ? `附件合计最多 ${AMAZON_ATTACHMENT_LIMIT_MB} MB`
+                          : "最多 5 个附件"}
                       </span>
                     </div>
                     <div className="flex flex-wrap items-center justify-end gap-2">

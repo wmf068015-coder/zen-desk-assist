@@ -53,7 +53,7 @@ export function applyTicketAssignments(
   assignments: TicketAssignmentMap,
 ): SupportTicket[] {
   return tickets.map((ticket) =>
-    Object.prototype.hasOwnProperty.call(assignments, ticket.id)
+    ticket.source !== "amazon_email" && Object.prototype.hasOwnProperty.call(assignments, ticket.id)
       ? { ...ticket, assignee: assignments[ticket.id] ?? undefined }
       : ticket,
   );

@@ -155,19 +155,24 @@ describe("ticket email replies", () => {
     assert.doesNotMatch(getTicketMessages(notice)[0].originalHtml ?? "", /Resolve Case/);
   });
 
-  it("limits Amazon attachment totals to 20MB across multiple uploads", () => {
+  it("limits Amazon attachment totals to 10 MB across multiple uploads and at send time", () => {
     const attachment = {
       id: "size-test",
       name: "test.pdf",
-      sizeLabel: "20MB",
+      sizeLabel: "10 MB",
       mimeType: "application/pdf",
-      sizeBytes: 20 * 1024 * 1024,
+      sizeBytes: 10 * 1024 * 1024,
     };
     assert.doesNotThrow(() => validateTicketAttachmentSize("amazon_email", [attachment]));
+    const half = { ...attachment, sizeBytes: 5 * 1024 * 1024 };
+    assert.doesNotThrow(() => validateTicketAttachmentSize("amazon_email", [half, half]));
     assert.throws(
       () =>
-        validateTicketAttachmentSize("amazon_email", [attachment, { ...attachment, sizeBytes: 1 }]),
-      /20MB/,
+        validateTicketAttachmentSize("amazon_email", [
+          half,
+          { ...half, sizeBytes: half.sizeBytes + 1 },
+        ]),
+      /10 MB/,
     );
     assert.doesNotThrow(() => validateTicketAttachmentSize("email", [attachment, attachment]));
     assert.throws(
@@ -181,9 +186,44 @@ describe("ticket email replies", () => {
             attachments: [attachment, attachment],
           },
         ),
-      /20MB/,
+      /10 MB/,
     );
   });
+
+  it("enforces the attachment limit when retrying an older failed Amazon reply", () => {
+    const ticket = initialSupportTickets.find(
+      (item) => item.source === "amazon_email" && getTicketReplyStatus(item) === "failed",
+    );
+    assert.ok(ticket);
+    const messages = getTicketMessages(ticket);
+    const failed = messages.find((message) => message.deliveryStatus === "failed");
+    assert.ok(failed);
+    const oversized = {
+      ...failed,
+      attachments: [
+        {
+          id: "legacy-attachment",
+          name: "legacy.pdf",
+          sizeLabel: "15 MB",
+          sizeBytes: 15 * 1024 * 1024,
+          mimeType: "application/pdf",
+        },
+      ],
+    };
+    const legacyTicket = {
+      ...ticket,
+      messages: messages.map((message) => (message.id === failed.id ? oversized : message)),
+    };
+    assert.throws(() => retryFailedTicketEmail(legacyTicket, failed.id), /10 MB/);
+    const retried = retryFailedTicketEmail(legacyTicket, failed.id, undefined, {
+      to: failed.to,
+      subject: failed.subject,
+      body: failed.body,
+      attachments: [],
+    });
+    assert.equal(getTicketReplyStatus(retried), "sent");
+  });
+
   it("hides only the fixed outgoing signature without changing the stored mail", () => {
     const messages = initialSupportTickets.flatMap(getTicketMessages);
     const signed = messages.find(
