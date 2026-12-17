@@ -43,6 +43,8 @@ import {
   getTicketSender,
   initialSupportTickets,
   isAmazonPlatformEmail,
+  isAmazonPlatformSender,
+  isTicketClosed,
   markTicketProcessing,
   parseTicketDate,
   retryFailedTicketEmail,
@@ -155,7 +157,6 @@ const statusFilters: Array<{ value: TicketFilter; label: string }> = [
 ];
 
 const amazonMessageFilters = {
-  all: { label: "全部消息", buttonLabel: "全部消息" },
   buyer: { label: "只看买家消息", buttonLabel: "只看买家" },
   nonBuyer: { label: "只看非买家消息", buttonLabel: "只看非买家" },
 } as const;
@@ -185,7 +186,7 @@ function TicketsPage() {
   const [customStartDate, setCustomStartDate] = useState("2026-05-18");
   const [customEndDate, setCustomEndDate] = useState("2026-08-18");
   const [query, setQuery] = useState("");
-  const [amazonMessageFilter, setAmazonMessageFilter] = useState<AmazonMessageFilter>("all");
+  const [amazonMessageFilter, setAmazonMessageFilter] = useState<AmazonMessageFilter>("buyer");
   const [replyExpanded, setReplyExpanded] = useState(false);
   const [orderDetailsOpen, setOrderDetailsOpen] = useState(false);
   const [amazonResolveReminderOpen, setAmazonResolveReminderOpen] = useState(false);
@@ -313,12 +314,16 @@ function TicketsPage() {
       ).sort(),
     [sourceFilter, tickets],
   );
+  const showTicketFilters = sourceFilter !== "amazon_email" || amazonMessageFilter !== "nonBuyer";
+  const failedOnly = showTicketFilters && statusFiltersSelected.includes("failed");
+  const filterByWorkflowStatus =
+    showTicketFilters && !failedOnly && statusFiltersSelected.length > 0;
+  const filterByAssignee = showTicketFilters && assigneeFilter !== "all";
   const filteredTickets = useMemo(() => {
     const keyword = query.trim().toLowerCase();
     const customStart = new Date(`${customStartDate}T00:00:00`).getTime();
     const customEnd = new Date(`${customEndDate}T23:59:59`).getTime();
     const customRangeValid = !customRangeError;
-    const failedOnly = statusFiltersSelected.includes("failed");
     const cutoff =
       timeRange === "custom"
         ? customStart
@@ -326,6 +331,13 @@ function TicketsPage() {
 
     return tickets
       .filter((ticket) => {
+        if (ticket.source !== sourceFilter) return false;
+        if (
+          ticket.source === "amazon_email" &&
+          isAmazonPlatformEmail(ticket) !== (amazonMessageFilter === "nonBuyer")
+        ) {
+          return false;
+        }
         const updatedAt = parseTicketDate(ticket.lastUpdatedAt).getTime();
         if (timeRange === "custom") {
           if (!customRangeValid || updatedAt < customStart || updatedAt > customEnd) return false;
@@ -335,25 +347,12 @@ function TicketsPage() {
         if (
           failedOnly
             ? getTicketReplyStatus(ticket) !== "failed"
-            : statusFiltersSelected.length > 0 &&
+            : filterByWorkflowStatus &&
               !statusFiltersSelected.includes(getPrimaryTicketStatus(ticket))
         ) {
           return false;
         }
-        if (assigneeFilter === "unassigned" && ticket.assignee) return false;
-        if (
-          assigneeFilter !== "all" &&
-          assigneeFilter !== "unassigned" &&
-          ticket.assignee !== assigneeFilter
-        ) {
-          return false;
-        }
-        if (ticket.source !== sourceFilter) return false;
-        if (
-          ticket.source === "amazon_email" &&
-          amazonMessageFilter !== "all" &&
-          isAmazonPlatformEmail(ticket) !== (amazonMessageFilter === "nonBuyer")
-        ) {
+        if (filterByAssignee && (ticket.assignee || "unassigned") !== assigneeFilter) {
           return false;
         }
         const mailbox =
@@ -391,6 +390,9 @@ function TicketsPage() {
     customStartDate,
     assigneeFilter,
     amazonMessageFilter,
+    failedOnly,
+    filterByAssignee,
+    filterByWorkflowStatus,
     latestReceivedTimestamp,
     query,
     sourceFilter,
@@ -427,8 +429,11 @@ function TicketsPage() {
 
   const activeTicket =
     visibleTickets.find((ticket) => ticket.id === activeId) ?? visibleTickets[0] ?? null;
+  const isPlatformNotice = Boolean(activeTicket && isAmazonPlatformEmail(activeTicket));
+  const isAmazonBuyerEmail = activeTicket?.source === "amazon_email" && !isPlatformNotice;
+  const isClosed = activeTicket ? isTicketClosed(activeTicket) : false;
   const activeMessages = activeTicket ? getTicketMessages(activeTicket) : [];
-  const aiGenerating = aiGeneratingId === activeTicket?.id;
+  const aiGenerating = !isPlatformNotice && aiGeneratingId === activeTicket?.id;
   useEffect(() => {
     setAiGeneratingId(null);
     setAiReplaceDialogOpen(false);
@@ -436,7 +441,7 @@ function TicketsPage() {
       aiRequestRef.current?.abort();
       aiRequestRef.current = null;
     };
-  }, [activeTicket?.id, activeTicket?.status]);
+  }, [activeTicket?.id, activeTicket?.status, isPlatformNotice]);
   const forwardSourceMessage = activeMessages.at(-1);
   const defaultDraft = activeTicket ? buildTicketReplyDraft(activeTicket) : null;
   const activeDraft = activeTicket
@@ -479,7 +484,8 @@ function TicketsPage() {
   const selectTicket = (ticketId: string) => {
     setAmazonResolveReminderOpen(false);
     setActiveId(ticketId);
-    if (tickets.find((ticket) => ticket.id === ticketId)?.unread) {
+    const selected = tickets.find((ticket) => ticket.id === ticketId);
+    if (selected?.unread && !isAmazonPlatformEmail(selected)) {
       updateTicket(ticketId, (ticket) => ({ ...ticket, unread: false }));
     }
   };
@@ -501,7 +507,7 @@ function TicketsPage() {
   };
 
   const generateAiReply = async () => {
-    if (!activeTicket || !activeDraft || activeTicket.status === "closed" || aiRequestRef.current) {
+    if (!activeTicket || !activeDraft || isPlatformNotice || isClosed || aiRequestRef.current) {
       return;
     }
     setAiReplaceDialogOpen(false);
@@ -569,7 +575,7 @@ function TicketsPage() {
   };
 
   const sendReply = () => {
-    if (!activeTicket || !activeDraft) return;
+    if (!activeTicket || !activeDraft || isClosed) return;
     if (aiRequestRef.current) return;
     if (needsHumanReview(activeDraft)) {
       toast.info("请先完成人工审核");
@@ -588,10 +594,10 @@ function TicketsPage() {
         ? retryFailedTicketEmail(activeTicket, activeDraft.retryMessageId, sentAt, input)
         : sendTicketEmail(activeTicket, input, sentAt);
       const forwarded = updated.replies.at(-1)?.action === "forward";
+      const updateWorkflow = !forwarded && !isPlatformNotice;
       const keepProcessing = processingSelections[activeTicket.id];
-      const saved = updateTicket(
-        activeTicket.id,
-        () => (forwarded ? updated : { ...updated, status: keepProcessing ? "processing" : "closed" }),
+      const saved = updateTicket(activeTicket.id, () =>
+        updateWorkflow ? { ...updated, status: keepProcessing ? "processing" : "closed" } : updated,
       );
       if (!saved) return;
       setReplyDrafts((current) => ({
@@ -608,9 +614,9 @@ function TicketsPage() {
       }));
       setReplyExpanded(false);
       toast.success(activeDraft.retryMessageId ? "邮件已重新发送" : "邮件已发送", {
-        description: forwarded
-          ? `已发送至 ${input.to.trim()}`
-          : `已发送至 ${updated.contact}，${keepProcessing ? "保留持续处理状态" : "已标记处理完毕"}`,
+        description: updateWorkflow
+          ? `已发送至 ${updated.contact}，${keepProcessing ? "保留持续处理状态" : "已标记处理完毕"}`
+          : `已发送至 ${input.to.trim()}`,
       });
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "邮件发送失败，请重试");
@@ -618,7 +624,7 @@ function TicketsPage() {
   };
 
   const toggleProcessing = (checked: boolean) => {
-    if (!activeTicket) return;
+    if (!activeTicket || isPlatformNotice) return;
     const saved = updateTicket(activeTicket.id, (ticket) =>
       checked
         ? markTicketProcessing(ticket)
@@ -630,8 +636,8 @@ function TicketsPage() {
   };
 
   const markAsCompleted = () => {
-    if (!activeTicket || aiRequestRef.current) return;
-    if (activeTicket.status === "closed") {
+    if (!activeTicket || isPlatformNotice || aiRequestRef.current) return;
+    if (isClosed) {
       toast.info("当前工单已处理完毕");
       return;
     }
@@ -788,7 +794,7 @@ function TicketsPage() {
           <div
             className={cn(
               "mt-3 grid gap-1.5",
-              isEmailOrigin(sourceFilter) ? "grid-cols-3" : "grid-cols-2",
+              isEmailOrigin(sourceFilter) && showTicketFilters ? "grid-cols-3" : "grid-cols-2",
             )}
           >
             <select
@@ -818,20 +824,22 @@ function TicketsPage() {
                 ))}
               </select>
             )}
-            <select
-              value={assigneeFilter}
-              onChange={(event) => setAssigneeFilter(event.target.value)}
-              aria-label="处理人"
-              className="h-9 min-w-0 rounded-md border bg-background px-2 text-[11px] outline-none focus:border-primary"
-            >
-              <option value="all">全部处理人</option>
-              <option value="unassigned">未分配</option>
-              {assigneeOptions.map((assignee) => (
-                <option key={assignee} value={assignee}>
-                  {assignee}
-                </option>
-              ))}
-            </select>
+            {showTicketFilters && (
+              <select
+                value={assigneeFilter}
+                onChange={(event) => setAssigneeFilter(event.target.value)}
+                aria-label="处理人"
+                className="h-9 min-w-0 rounded-md border bg-background px-2 text-[11px] outline-none focus:border-primary"
+              >
+                <option value="all">全部处理人</option>
+                <option value="unassigned">未分配</option>
+                {assigneeOptions.map((assignee) => (
+                  <option key={assignee} value={assignee}>
+                    {assignee}
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
 
           {timeRange === "custom" && (
@@ -893,7 +901,8 @@ function TicketsPage() {
                     aria-label={`筛选邮件来源，当前为${amazonMessageFilters[amazonMessageFilter].label}`}
                     className={cn(
                       "inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border bg-background px-2.5 text-xs font-medium text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/40",
-                      amazonMessageFilter !== "all" && "border-primary/25 bg-primary/10 text-primary",
+                      amazonMessageFilter === "nonBuyer" &&
+                        "border-primary/25 bg-primary/10 text-primary",
                     )}
                   >
                     <Filter className="size-3.5" aria-hidden="true" />
@@ -917,47 +926,49 @@ function TicketsPage() {
             )}
           </div>
 
-          <div className="mt-2 flex flex-wrap gap-1 pb-1" role="group" aria-label="邮件状态">
-            <button
-              type="button"
-              aria-pressed={statusFiltersSelected.length === 0}
-              onClick={() => {
-                setStatusFiltersSelected([]);
-                setPage(1);
-              }}
-              className={cn(
-                "shrink-0 rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors",
-                statusFiltersSelected.length === 0
-                  ? "bg-primary text-primary-foreground"
-                  : "bg-muted text-muted-foreground hover:text-foreground",
-              )}
-            >
-              全部
-            </button>
-            {statusFilters.map((filter) => (
+          {showTicketFilters && (
+            <div className="mt-2 flex flex-wrap gap-1 pb-1" role="group" aria-label="邮件状态">
               <button
-                key={filter.value}
                 type="button"
-                aria-pressed={statusFiltersSelected.includes(filter.value)}
+                aria-pressed={statusFiltersSelected.length === 0}
                 onClick={() => {
-                  setStatusFiltersSelected((current) =>
-                    toggleTicketStatusFilter(current, filter.value),
-                  );
+                  setStatusFiltersSelected([]);
                   setPage(1);
                 }}
                 className={cn(
                   "shrink-0 rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors",
-                  statusFiltersSelected.includes(filter.value)
-                    ? filter.value === "failed"
-                      ? "bg-destructive text-destructive-foreground"
-                      : "bg-primary text-primary-foreground"
+                  statusFiltersSelected.length === 0
+                    ? "bg-primary text-primary-foreground"
                     : "bg-muted text-muted-foreground hover:text-foreground",
                 )}
               >
-                {filter.label}
+                全部
               </button>
-            ))}
-          </div>
+              {statusFilters.map((filter) => (
+                <button
+                  key={filter.value}
+                  type="button"
+                  aria-pressed={statusFiltersSelected.includes(filter.value)}
+                  onClick={() => {
+                    setStatusFiltersSelected((current) =>
+                      toggleTicketStatusFilter(current, filter.value),
+                    );
+                    setPage(1);
+                  }}
+                  className={cn(
+                    "shrink-0 rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors",
+                    statusFiltersSelected.includes(filter.value)
+                      ? filter.value === "failed"
+                        ? "bg-destructive text-destructive-foreground"
+                        : "bg-primary text-primary-foreground"
+                      : "bg-muted text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {filter.label}
+                </button>
+              ))}
+            </div>
+          )}
         </header>
 
         <TicketInboxList
@@ -983,8 +994,12 @@ function TicketsPage() {
           <header className="flex shrink-0 flex-wrap items-start justify-between gap-3 border-b bg-card px-5 py-3">
             <div className="min-w-0 flex-[1_1_240px]">
               <div className="flex flex-wrap items-center gap-1.5">
-                <PrimaryTicketStatusPill ticket={activeTicket} />
-                <ReplyStatusPill status={getTicketReplyStatus(activeTicket)} />
+                {!isPlatformNotice && (
+                  <>
+                    <PrimaryTicketStatusPill ticket={activeTicket} />
+                    <ReplyStatusPill status={getTicketReplyStatus(activeTicket)} />
+                  </>
+                )}
                 <SourcePill source={activeTicket.source} />
                 {isEmailOrigin(activeTicket.source) && (
                   <span className="text-[10px] text-muted-foreground">
@@ -997,11 +1012,13 @@ function TicketsPage() {
               </h2>
               <p className="mt-1 text-xs text-muted-foreground [overflow-wrap:anywhere]">
                 {activeTicket.contact}
-                {activeTicket.relatedOrderId ? ` · 订单 ${activeTicket.relatedOrderId}` : ""}
+                {!isPlatformNotice && activeTicket.relatedOrderId
+                  ? ` · 订单 ${activeTicket.relatedOrderId}`
+                  : ""}
               </p>
             </div>
             <div className="flex shrink-0 items-center gap-2">
-              {activeTicket.source === "amazon_email" && (
+              {isAmazonBuyerEmail && (
                 <button
                   type="button"
                   onClick={() => setOrderDetailsOpen(true)}
@@ -1023,23 +1040,25 @@ function TicketsPage() {
                   转发
                 </button>
               )}
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={markAsCompleted}
-                  disabled={activeTicket.status === "closed" || aiGenerating}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-md border px-3 text-xs font-medium text-success hover:bg-success/10 disabled:cursor-default disabled:opacity-60"
-                >
-                  <CheckCircle2 className="h-3.5 w-3.5" />
-                  {activeTicket.status === "closed" ? "已处理完毕" : "处理完毕"}
-                </button>
-                {amazonResolveReminderOpen && (
-                  <AmazonResolveReminder
-                    className="right-0 top-full mt-2"
-                    onDismiss={() => setAmazonResolveReminderOpen(false)}
-                  />
-                )}
-              </div>
+              {!isPlatformNotice && (
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={markAsCompleted}
+                    disabled={isClosed || aiGenerating}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-md border px-3 text-xs font-medium text-success hover:bg-success/10 disabled:cursor-default disabled:opacity-60"
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    {isClosed ? "已处理完毕" : "处理完毕"}
+                  </button>
+                  {amazonResolveReminderOpen && (
+                    <AmazonResolveReminder
+                      className="right-0 top-full mt-2"
+                      onDismiss={() => setAmazonResolveReminderOpen(false)}
+                    />
+                  )}
+                </div>
+              )}
             </div>
           </header>
 
@@ -1055,8 +1074,9 @@ function TicketsPage() {
                   key={message.id}
                   message={message}
                   ticketSource={activeTicket.source}
+                  showOriginalEmail={isAmazonBuyerEmail}
                   onPreviewAttachment={setPreviewAttachment}
-                  onQuickRetry={quickRetryFailedMessage}
+                  onQuickRetry={isPlatformNotice ? undefined : quickRetryFailedMessage}
                   onEditFailed={
                     activeTicket.source === "amazon_email" || activeTicket.status === "closed"
                       ? undefined
@@ -1070,7 +1090,7 @@ function TicketsPage() {
 
           <section
             ref={replySectionRef}
-            hidden={activeTicket.status === "closed"}
+            hidden={isClosed}
             className={cn(
               "scrollbar-thin max-h-full shrink-0 overflow-y-auto overscroll-contain border-t bg-card px-5",
               replyExpanded ? "max-h-[520px] py-3" : "py-2",
@@ -1111,7 +1131,7 @@ function TicketsPage() {
                       id="ticket-reply-to"
                       value={activeDraft.to}
                       onChange={(event) => updateDraft({ to: event.target.value })}
-                      disabled={activeTicket.status === "closed"}
+                      disabled={isClosed}
                       className="h-8 min-w-0 bg-transparent outline-none placeholder:text-muted-foreground disabled:opacity-50"
                       placeholder="访客邮箱"
                     />
@@ -1146,11 +1166,9 @@ function TicketsPage() {
                     <RichTextEditor
                       key={activeTicket.id}
                       value={activeDraft.bodyHtml}
-                      disabled={activeTicket.status === "closed" || aiGenerating}
+                      disabled={isClosed || aiGenerating}
                       placeholder={
-                        activeTicket.status === "closed"
-                          ? "工单已关闭，无法继续回复"
-                          : "输入邮件内容，Enter 换行..."
+                        isClosed ? "工单已关闭，无法继续回复" : "输入邮件内容，Enter 换行..."
                       }
                       onChange={({ html, text }) => updateDraft({ bodyHtml: html, body: text })}
                     />
@@ -1199,24 +1217,26 @@ function TicketsPage() {
 
                   <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-2">
                     <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          activeDraft.body.trim()
-                            ? setAiReplaceDialogOpen(true)
-                            : void generateAiReply()
-                        }
-                        disabled={aiGenerating || activeTicket.status === "closed"}
-                        aria-busy={aiGenerating}
-                        className="inline-flex h-8 items-center gap-1.5 rounded-md border border-primary/30 bg-primary/5 px-2.5 text-xs font-medium text-primary hover:bg-primary/10 disabled:cursor-wait disabled:opacity-60"
-                      >
-                        {aiGenerating ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                          <Sparkles className="h-3.5 w-3.5" />
-                        )}
-                        {aiGenerating ? "生成中…" : "AI 回复"}
-                      </button>
+                      {!isPlatformNotice && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            activeDraft.body.trim()
+                              ? setAiReplaceDialogOpen(true)
+                              : void generateAiReply()
+                          }
+                          disabled={aiGenerating || isClosed}
+                          aria-busy={aiGenerating}
+                          className="inline-flex h-8 items-center gap-1.5 rounded-md border border-primary/30 bg-primary/5 px-2.5 text-xs font-medium text-primary hover:bg-primary/10 disabled:cursor-wait disabled:opacity-60"
+                        >
+                          {aiGenerating ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Sparkles className="h-3.5 w-3.5" />
+                          )}
+                          {aiGenerating ? "生成中…" : "AI 回复"}
+                        </button>
+                      )}
                       <input
                         ref={attachmentInputRef}
                         type="file"
@@ -1227,7 +1247,7 @@ function TicketsPage() {
                       <button
                         type="button"
                         onClick={() => attachmentInputRef.current?.click()}
-                        disabled={activeTicket.status === "closed"}
+                        disabled={isClosed}
                         className="inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs text-muted-foreground hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
                       >
                         <Paperclip className="h-3.5 w-3.5" />
@@ -1255,22 +1275,24 @@ function TicketsPage() {
                             人工审核完毕
                           </label>
                         )}
-                        <label className="inline-flex h-9 cursor-pointer items-center gap-2 px-1 text-xs font-medium">
-                          <input
-                            type="checkbox"
-                            checked={processingSelections[activeTicket.id] ?? false}
-                            onChange={(event) => toggleProcessing(event.target.checked)}
-                            className="h-4 w-4 cursor-pointer rounded-sm border-border accent-primary"
-                          />
-                          标记持续处理
-                        </label>
+                        {!isPlatformNotice && (
+                          <label className="inline-flex h-9 cursor-pointer items-center gap-2 px-1 text-xs font-medium">
+                            <input
+                              type="checkbox"
+                              checked={processingSelections[activeTicket.id] ?? false}
+                              onChange={(event) => toggleProcessing(event.target.checked)}
+                              className="h-4 w-4 cursor-pointer rounded-sm border-border accent-primary"
+                            />
+                            标记持续处理
+                          </label>
+                        )}
                       </div>
                       <button
                         type="button"
                         onClick={sendReply}
                         disabled={
                           !activeDraft.body.trim() ||
-                          activeTicket.status === "closed" ||
+                          isClosed ||
                           aiGenerating ||
                           needsHumanReview(activeDraft)
                         }
@@ -1298,7 +1320,7 @@ function TicketsPage() {
           请选择一封邮件工单
         </main>
       )}
-      {activeTicket?.source === "amazon_email" && (
+      {activeTicket && isAmazonBuyerEmail && (
         <AmazonOrderPanel
           key={activeTicket.id}
           ticket={activeTicket}
@@ -1306,7 +1328,7 @@ function TicketsPage() {
           onOpenChange={setOrderDetailsOpen}
         />
       )}
-      <Dialog open={aiReplaceDialogOpen} onOpenChange={setAiReplaceDialogOpen}>
+      <Dialog open={aiReplaceDialogOpen && !isPlatformNotice} onOpenChange={setAiReplaceDialogOpen}>
         <DialogContent className="max-w-sm">
           <DialogHeader>
             <DialogTitle>替换当前回复正文？</DialogTitle>
@@ -1660,10 +1682,11 @@ function TicketListItem({
   onSelect: () => void;
 }) {
   const isAmazon = ticket.source === "amazon_email";
+  const isPlatformNotice = isAmazonPlatformEmail(ticket);
   const sender = isAmazon ? getTicketSender(ticket) : ticket.contact;
   const receivedAt = getTicketReceivedAt(ticket);
-  const replyStatus = getTicketReplyStatus(ticket);
-  const showCountdown = isAmazon && replyStatus !== "sent" && !isAmazonPlatformEmail(ticket);
+  const replyStatus = isPlatformNotice ? null : getTicketReplyStatus(ticket);
+  const showCountdown = isAmazon && replyStatus !== null && replyStatus !== "sent";
   const countdown =
     showCountdown && now !== null ? getTicketReceiptCountdown(receivedAt, now) : null;
 
@@ -1702,47 +1725,56 @@ function TicketListItem({
         <dd
           className={cn(
             "col-span-3 line-clamp-2 text-xs leading-5",
-            ticket.unread ? "font-semibold" : "font-medium",
+            ticket.unread && !isPlatformNotice ? "font-semibold" : "font-medium",
           )}
         >
           {ticket.title}
         </dd>
 
         <dt className="text-[10px] text-muted-foreground">{isAmazon ? "发件地址" : "买家邮箱"}</dt>
-        <dd className="min-w-0 truncate text-[11px] text-muted-foreground" title={sender}>
-          {sender}
-        </dd>
-        <dt className="text-[10px] text-muted-foreground">处理人</dt>
         <dd
           className={cn(
-            "max-w-24 truncate text-[11px]",
-            ticket.assignee ? "font-medium text-foreground" : "text-muted-foreground",
+            "min-w-0 truncate text-[11px] text-muted-foreground",
+            isPlatformNotice && "col-span-3",
           )}
-          title={ticket.assignee ?? "未分配"}
+          title={sender}
         >
-          {ticket.assignee ?? "未分配"}
+          {sender}
         </dd>
-
-        <dt className="text-[10px] text-muted-foreground">状态</dt>
-        <dd className="flex flex-wrap gap-1">
-          <PrimaryTicketStatusPill ticket={ticket} prominent />
-        </dd>
-        <dt className="text-[10px] text-muted-foreground">回复状态</dt>
-        <dd className={isAmazon ? "flex items-center justify-between gap-1" : undefined}>
-          <ReplyStatusPill status={replyStatus} />
-          {showCountdown && (
-            <span
-              role="timer"
-              aria-label={
-                countdown ? `收件后 24 小时倒计时，${countdown.label}` : "收件后 24 小时倒计时"
-              }
-              title={countdown?.label}
-              className="inline-flex size-7 shrink-0 items-center justify-center rounded-full border-2 border-destructive text-[10px] font-semibold leading-none tabular-nums text-destructive"
+        {replyStatus !== null && (
+          <>
+            <dt className="text-[10px] text-muted-foreground">处理人</dt>
+            <dd
+              className={cn(
+                "max-w-24 truncate text-[11px]",
+                ticket.assignee ? "font-medium text-foreground" : "text-muted-foreground",
+              )}
+              title={ticket.assignee ?? "未分配"}
             >
-              {countdown?.remainingHours ?? countdown?.label ?? "—"}
-            </span>
-          )}
-        </dd>
+              {ticket.assignee ?? "未分配"}
+            </dd>
+            <dt className="text-[10px] text-muted-foreground">状态</dt>
+            <dd className="flex flex-wrap gap-1">
+              <PrimaryTicketStatusPill ticket={ticket} prominent />
+            </dd>
+            <dt className="text-[10px] text-muted-foreground">回复状态</dt>
+            <dd className={isAmazon ? "flex items-center justify-between gap-1" : undefined}>
+              <ReplyStatusPill status={replyStatus} />
+              {showCountdown && (
+                <span
+                  role="timer"
+                  aria-label={
+                    countdown ? `收件后 24 小时倒计时，${countdown.label}` : "收件后 24 小时倒计时"
+                  }
+                  title={countdown?.label}
+                  className="inline-flex size-7 shrink-0 items-center justify-center rounded-full border-2 border-destructive text-[10px] font-semibold leading-none tabular-nums text-destructive"
+                >
+                  {countdown?.remainingHours ?? countdown?.label ?? "—"}
+                </span>
+              )}
+            </dd>
+          </>
+        )}
       </dl>
     </button>
   );
@@ -1897,6 +1929,7 @@ function AmazonOrderPanel({
 function ThreadMessage({
   message,
   ticketSource,
+  showOriginalEmail,
   onPreviewAttachment,
   onQuickRetry,
   onEditFailed,
@@ -1904,8 +1937,9 @@ function ThreadMessage({
 }: {
   message: TicketThreadMessage;
   ticketSource: TicketOrigin;
+  showOriginalEmail: boolean;
   onPreviewAttachment: (attachment: TicketAttachment) => void;
-  onQuickRetry: (message: TicketThreadMessage) => void;
+  onQuickRetry?: (message: TicketThreadMessage) => void;
   onEditFailed?: (message: TicketThreadMessage) => void;
   retryDisabled: boolean;
 }) {
@@ -2032,11 +2066,13 @@ function ThreadMessage({
           {isAmazon && (
             <footer className="mt-1.5 flex flex-wrap items-center justify-end gap-x-2 gap-y-1">
               {timestamp}
-              {inbound && <AmazonOriginalEmail message={message} />}
+              {inbound && showOriginalEmail && !isAmazonPlatformSender(message.from) && (
+                <AmazonOriginalEmail message={message} />
+              )}
             </footer>
           )}
 
-          {message.deliveryStatus === "failed" && (
+          {message.deliveryStatus === "failed" && onQuickRetry && (
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-destructive/20 bg-destructive/[0.035] px-3 py-2">
               <span className="inline-flex items-center gap-1.5 text-[11px] text-destructive">
                 <AlertCircle className="h-3.5 w-3.5" />

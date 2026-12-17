@@ -28,11 +28,16 @@ const buyerCase: SupportTicket = {
 };
 
 describe("Amazon mailbox assignments", () => {
-  it("assigns cases by mailbox and lists both registered and received shop addresses", () => {
+  it("assigns buyer cases by mailbox and lists both registered and received shop addresses", () => {
     const records: SupportTicket[] = [
       buyerCase,
       { ...buyerCase, id: "next-case", mailbox: "store-one@example.com" },
-      { ...buyerCase, id: "notice", contact: "Amazon <notification@AMAZON.COM>" },
+      {
+        ...buyerCase,
+        id: "notice",
+        contact: "Amazon <notification@AMAZON.COM>",
+        assignee: "Flora",
+      },
       { ...buyerCase, id: "new-shop", mailbox: "Store-Three@Example.com" },
       { ...buyerCase, id: "erp", source: "email", mailbox: "erp@example.com", assignee: "Flora" },
     ];
@@ -42,7 +47,7 @@ describe("Amazon mailbox assignments", () => {
     };
     assert.deepEqual(
       applyAmazonMailboxState(records, state).map(({ assignee }) => assignee),
-      ["Kevin", "Kevin", "Kevin", undefined, "Flora"],
+      ["Kevin", "Kevin", undefined, undefined, "Flora"],
     );
     assert.deepEqual(listAmazonMailboxes(records, state.owners), [
       { email: "store-one@example.com", owner: "Kevin" },

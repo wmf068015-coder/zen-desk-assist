@@ -1103,7 +1103,7 @@ export function getTicketSender(ticket: SupportTicket) {
   return getLatestInboundTicketMessage(ticket)?.from ?? ticket.contact;
 }
 
-function isAmazonPlatformSender(from: string) {
+export function isAmazonPlatformSender(from: string) {
   const sender = from.trim();
   const address = sender.match(/<([^<>]+)>$/)?.[1].trim() ?? sender;
   return /^[^\s@<>]+@amazon\.com$/i.test(address);
@@ -1111,6 +1111,10 @@ function isAmazonPlatformSender(from: string) {
 
 export function isAmazonPlatformEmail(ticket: SupportTicket) {
   return ticket.source === "amazon_email" && isAmazonPlatformSender(getTicketSender(ticket));
+}
+
+export function isTicketClosed(ticket: SupportTicket) {
+  return ticket.status === "closed" && !isAmazonPlatformEmail(ticket);
 }
 
 export function getTicketReceiptCountdown(receivedAt: string, now: number) {
@@ -1186,7 +1190,7 @@ export function sendTicketEmail(
   const content = getValidatedEmailContent(ticket.source, input);
   const { to, subject, body, cc } = content;
   const action = input.action ?? "reply";
-  if (ticket.status === "closed") throw new Error("已关闭工单不能发送邮件");
+  if (isTicketClosed(ticket)) throw new Error("已关闭工单不能发送邮件");
 
   const from = input.from ?? ticket.mailbox ?? supportMailbox;
   const id = `mail-${sentAt.replace(/\D/g, "").slice(0, 12)}-${ticket.id.slice(-4)}`;

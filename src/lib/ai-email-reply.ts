@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { getTicketMessages, type SupportTicket } from "./ticket-replies.ts";
+import { getTicketMessages, isAmazonPlatformEmail, type SupportTicket } from "./ticket-replies.ts";
 
 export const aiEmailReplyRequestSchema = z.object({
   caseId: z.string().min(1),
@@ -32,7 +32,9 @@ type AiEmailReplyRequest = z.infer<typeof aiEmailReplyRequestSchema>;
 type AiEmailReplyResult = z.infer<typeof aiEmailReplyResultSchema>;
 
 export function buildAiEmailReplyRequest(ticket: SupportTicket): AiEmailReplyRequest {
-  if (ticket.status === "closed") throw new Error("当前邮件不支持 AI 回复");
+  if (ticket.status === "closed" || isAmazonPlatformEmail(ticket)) {
+    throw new Error("当前邮件不支持 AI 回复");
+  }
 
   return {
     caseId: ticket.id,

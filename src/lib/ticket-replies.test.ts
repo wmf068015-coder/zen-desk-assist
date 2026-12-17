@@ -303,6 +303,17 @@ describe("ticket email replies", () => {
     assert.equal(thread[1].attachments[0].name, "tracking.pdf");
   });
 
+  it("allows replies to platform notices with a legacy closed status", () => {
+    const notice = initialSupportTickets.find(isAmazonPlatformEmail);
+    assert.ok(notice);
+    const draft = { to: notice.contact, subject: "", body: "Thanks for the update." };
+    const updated = sendTicketEmail({ ...notice, status: "closed" }, draft);
+    assert.equal(getTicketReplyStatus(updated), "sent");
+
+    const buyer = { ...baseTicket, source: "amazon_email", status: "closed" } as const;
+    assert.throws(() => sendTicketEmail(buyer, draft), /已关闭工单/);
+  });
+
   it("sends replies with empty or whitespace-only subjects without adding a fallback", () => {
     for (const source of ["email", "amazon_email", "web_widget"] as const) {
       for (const subject of ["", "   "]) {

@@ -1,4 +1,9 @@
-import { getTicketMessages, parseTicketDate, type SupportTicket } from "./ticket-replies.ts";
+import {
+  getTicketMessages,
+  isAmazonPlatformEmail,
+  parseTicketDate,
+  type SupportTicket,
+} from "./ticket-replies.ts";
 
 interface AmazonProgress {
   ticket: SupportTicket;
@@ -103,10 +108,11 @@ export function applyAmazonMailboxState(tickets: SupportTicket[], state: AmazonM
   return tickets.map((ticket) => {
     if (ticket.source !== "amazon_email") return ticket;
     const mailbox = normalizeAmazonMailbox(ticket.mailbox ?? "");
+    const snapshot = getAmazonTicketSnapshot(ticket, state.progress[ticket.id]);
     return {
-      ...getAmazonTicketSnapshot(ticket, state.progress[ticket.id]),
+      ...snapshot,
       mailbox: ticket.mailbox,
-      assignee: state.owners[mailbox] ?? undefined,
+      assignee: isAmazonPlatformEmail(snapshot) ? undefined : (state.owners[mailbox] ?? undefined),
     };
   });
 }

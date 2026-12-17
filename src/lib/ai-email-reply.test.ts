@@ -8,7 +8,12 @@ import {
   needsHumanReview,
   requestAiEmailReply,
 } from "./ai-email-reply.ts";
-import { getTicketMessages, initialSupportTickets, type SupportTicket } from "./ticket-replies.ts";
+import {
+  getTicketMessages,
+  initialSupportTickets,
+  isAmazonPlatformEmail,
+  type SupportTicket,
+} from "./ticket-replies.ts";
 
 describe("mock AI email reply", () => {
   it("generates invoice content from the latest email without changing the ticket", () => {
@@ -128,6 +133,12 @@ describe("mock AI email reply", () => {
       () => buildAiEmailReplyRequest({ ...initialSupportTickets[0], status: "closed" }),
       /当前邮件不支持 AI 回复/,
     );
+  });
+
+  it("rejects generation for Amazon platform notices", () => {
+    const notice = initialSupportTickets.find(isAmazonPlatformEmail);
+    assert.ok(notice);
+    assert.throws(() => buildAiEmailReplyRequest(notice), /当前邮件不支持 AI 回复/);
   });
 
   it("cancels pending generation when navigating away", async () => {
